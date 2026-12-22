@@ -22,6 +22,7 @@ import { useAnnotations } from '../../services/useAnnotations';
 import { usePositionSaver } from '../../services/usePositionSaver';
 import { useReaderSettings } from '../../services/useReaderSettings';
 import { webSearchUrl } from '../../services/webSearch';
+import { useSync } from '../../sync/SyncProvider';
 import { AlertDialog, type DialogContent } from '../../ui/AlertDialog';
 import { ContentsScreen } from '../../ui/ContentsScreen';
 import { DefinitionSheet } from '../../ui/DefinitionSheet';
@@ -87,6 +88,9 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
   const savePosition = usePositionSaver(book.id);
   const lastCfi = useRef(book.cfi);
   const toc = useRef<TocItem[]>([]);
+  /** False until the page shows the saved place, which isn't a new one to save. */
+  const settled = useRef(!book.cfi);
+  const fraction = useRef(book.fraction ?? 0);
 
   const [chapters, setChapters] = useState<TocItem[]>([]);
   const [place, setPlace] = useState<RelocatedEvent | null>(null);
@@ -116,6 +120,21 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
         { position, color: highlightColors[color ?? 'yellow'], note: !!note })),
     });
   }, [annotations, opened]);
+
+  // Another phone was used since this one last synced.
+  const { onMoved } = useSync();
+  useEffect(() => onMoved((id) => {
+    if (id !== book.id) return;
+    getRepository().then((repository) => repository.getBook(id)).then((other) => {
+      const cfi = other?.cfi;
+      if (!cfi || Math.abs((other.fraction ?? 0) - fraction.current) < 0.005) return;
+      setDialog({
+        title: 'Go to your latest place?',
+        message: `You were at ${Math.round((other.fraction ?? 0) * 100)}% on another device.`,
+        action: { label: 'Go there', onPress: () => frame.current?.send({ type: 'goTo', target: cfi }) },
+      });
+    }).catch(console.warn);
+  }), [book.id, onMoved]);
 
   const fixed = hasFixedPages(book.format);
   const pictures = book.format === 'cbz';
@@ -209,6 +228,11 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
         if (event.cfi !== lastCfi.current) setMarked((current) => (current?.highlight ? null : current));
         lastCfi.current = event.cfi;
         setPlace(event);
+        fraction.current = event.fraction;
+        if (!settled.current) {
+          settled.current = true;
+          break;
+        }
         savePosition({ cfi: event.cfi, fraction: event.fraction, chapter: labelOf(event.chapter) });
         break;
       }

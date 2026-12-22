@@ -1,4 +1,4 @@
-import { BookOpen, CircleCheck, Library, Trash2, Undo2 } from 'lucide-react-native';
+import { BookOpen, CircleCheck, CloudDownload, Library, Smartphone, Trash2, Undo2 } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
 
 import type { Collection, LibraryBook } from '../data/repository';
@@ -19,11 +19,13 @@ type Props = {
   onRead: (book: LibraryBook) => void;
   onFinished: (book: LibraryBook, finished: boolean) => void;
   onCollections: () => void;
+  /** Only for books that are also in Drive. */
+  onRemoveDownload?: (book: LibraryBook) => void;
   onRemove: (book: LibraryBook) => void;
 };
 
 /** What can be done with a book, shown when its cover is held. */
-export function BookSheet({ book, collections, visible, onClose, onRead, onFinished, onCollections, onRemove }: Props) {
+export function BookSheet({ book, collections, visible, onClose, onRead, onFinished, onCollections, onRemoveDownload, onRemove }: Props) {
   if (!book) return null;
   const status = statusOf(book);
   const finished = status === 'finished';
@@ -34,13 +36,17 @@ export function BookSheet({ book, collections, visible, onClose, onRead, onFinis
   return (
     <Sheet visible={visible} title={book.title} subtitle={book.author ?? undefined} onClose={onClose}>
       <View style={styles.options}>
-        <OptionRow icon={BookOpen} label={READ[status]} detail={place} onPress={() => onRead(book)} />
+        <OptionRow icon={book.onDevice ? BookOpen : CloudDownload} label={book.onDevice ? READ[status] : 'Download and open'} detail={place} onPress={() => onRead(book)} />
         <OptionRow
           icon={finished ? Undo2 : CircleCheck}
           label={finished ? 'Mark as not finished' : 'Mark as finished'}
           onPress={() => onFinished(book, !finished)}
         />
         <OptionRow icon={Library} label="Collections" detail={shelves || 'Not in a collection'} onPress={onCollections} />
+        {onRemoveDownload ? (
+          <OptionRow icon={Smartphone} label="Remove download" detail="Stays in your library and Google Drive"
+            onPress={() => onRemoveDownload(book)} />
+        ) : null}
         <OptionRow icon={Trash2} label="Remove from library" destructive onPress={() => onRemove(book)} />
       </View>
     </Sheet>

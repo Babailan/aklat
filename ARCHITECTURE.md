@@ -39,9 +39,9 @@ A mobile app for **Android and iOS**, built with **React Native + Expo**, where 
 | UI state | React state and hooks | Enough so far; add a store only if state has to be shared widely. |
 | Covers | **`expo-image`** | Shows the book's own cover, or a drawn one with the title. |
 | Reading comfort | `expo-keep-awake`, `expo-brightness`, `expo-status-bar`, `expo-navigation-bar`, `expo-screen-orientation`, `react-native-gesture-handler` | Immersive mode, screen-on, orientation lock, gestures. |
-| Google sign-in | **`@react-native-google-signin/google-signin`** (config plugin) | Native Google account picker on Android and iOS; refreshes access tokens. Needs the dev build. |
+| Google sign-in | **`react-native-nitro-google-signin`** | Google's own account picker (Credential Manager on Android); keeps and refreshes tokens. Needs a standalone build. |
 | Google Drive | **Drive REST API v3** called with `fetch` | No heavy SDK. Resumable uploads for big files. |
-| Background sync | **`expo-background-task`** + **`@react-native-community/netinfo`** | Periodic sync; respects "Only on Wi-Fi". |
+| Network state | **`expo-network`** | For "Upload books only on Wi-Fi". |
 | Tests | Node's test runner for import and storage; Maestro later for end-to-end flows | |
 
 ---
@@ -234,56 +234,43 @@ The app owns the marks and sends the whole list to the reader page, which draws 
 
 ### 4.8 Google sign-in and Drive sync
 
-Works like Google Play Books' "upload your own books": everything lives in the **user's own Google Drive**, so there is **no server of ours** to run or pay for.
+Like Google Play Books' "upload your own books", but in the **user's own Google Drive**: there is **no server of ours** to run or pay for.
 
-**Sign-in**
-- Optional. "Continue with Google" on the welcome screen, or later from Settings. "Use without an account" keeps everything local; signing in later uploads the existing library.
-- OAuth scopes (the minimum):
-  - `drive.file`: the app can only see and change files **it created**. The rest of the user's Drive is invisible to it.
-  - `drive.appdata`: a hidden app-only folder for sync data.
-  - `openid email profile`: show the account in Settings.
-  - Google classes `drive.file` and `drive.appdata` as non-sensitive scopes, so a costly security assessment shouldn't be needed. Publishing still needs a configured OAuth consent screen and Google's app verification (to confirm before release).
-- Setup: a Google Cloud project with the Drive API enabled; OAuth client IDs for Android (package name + SHA-1 of the signing key, including EAS's key), iOS, and a Web client ID.
-- Tokens are handled by the sign-in library and kept in the OS keystore; never stored in SQLite or logged.
+**Sign-in** (`src/sync/account.ts`) is optional and starts from Settings. Signing in later uploads the library that is already there. Scopes are the minimum:
+- `drive.file`: only files that Aklat **created**. The rest of the user's Drive is invisible to it.
+- `drive.appdata`: a hidden folder for Aklat's own data.
 
-**What goes where in Drive**
+It needs a Google Cloud project with the Drive API on, an Android OAuth client (package name + SHA-1 of the signing key) and a Web client. The Web client ID is public and stands in `app.json` under `extra.googleWebClientId`; without it, Settings says sign-in isn't set up. iOS needs its own client, and the library's config plugin with `iosUrlScheme`.
 
-| Data | Location | Visible to user? |
+| Data | Where in Drive | Visible to the user? |
 |---|---|---|
-| Book files (`.epub`, `.pdf`, …) | `My Drive/Aklat/Books/` | Yes — they can see, share or download them from Drive |
-| Library index (book id, hash, Drive file id, metadata, collections) | `appDataFolder/library.json` | No |
-| Per-book state (progress, bookmarks, highlights, notes) | `appDataFolder/books/{bookId}.json` | No |
-| Preferences (theme, font, …) | `appDataFolder/prefs.json` | No |
+| Book files | `Aklat/` | Yes |
+| Books, deletions, collections | hidden `library.json` | No |
+| Place, finished, bookmarks, highlights, notes | hidden `book-{id}.json` | No |
+| Covers | hidden `cover-{id}.{ext}` | No |
 
-Per-book state files keep conflicts small: two phones reading different books never touch the same file.
+Page style, theme and sorting stay on each device.
 
-**Sync engine** — local SQLite stays the source of truth; Drive is a mirror.
+**A sync** (`src/sync/sync.ts`) compares states instead of keeping a list of changes:
+1. List both places in Drive. Documents whose checksum is the one saved in `sync_files` aren't downloaded again.
+2. Merge each document with what the phone has (`documents.ts`). Save what is new here, and upload what is new there.
+3. Send and fetch covers, clear away deleted books, and upload missing book files last.
 
-```mermaid
-sequenceDiagram
-    participant App as App (SQLite + outbox)
-    participant S as SyncService
-    participant G as Google Drive
+It can stop anywhere: the next run finds what is left. Merging gives the same result on every phone and in any order, so two phones that write at the same moment agree after another sync.
 
-    App->>S: change (import, page turn, highlight…) → outbox row
-    Note over S: runs on start, on resume, 10 s after changes,<br/>periodically in background, and on "Sync now"
-    S->>G: push: upload new book files (resumable), write changed state JSON
-    S->>G: pull: changes.list(since pageToken)
-    G-->>S: changed files
-    S->>S: merge into SQLite
-    S-->>App: UI updates (live queries)
-```
+**Merge rules**
+- Place and "finished": the newest wins. If the book is open, Aklat asks before jumping.
+- Bookmarks, highlights, notes and collections: by id, the newest wins. Deleted ones keep a `deleted_at`, so they don't come back.
+- Books: a deletion (`removed_books`) spreads to all phones and moves the Drive file to the bin. Adding the book again later brings it back.
+- Documents of a newer Aklat are left alone, and the user is asked to update.
 
-- **Outbox:** every local change adds a row to `sync_outbox`, so nothing is lost offline or if the app is killed.
-- **Pull:** the Drive Changes API (`changes.list` + a saved page token) returns only files that changed since last sync — cheap to poll.
-- **Merge rules:**
-  - Progress: newest `updated_at` wins. If another device is further ahead, show "You were on page 87 on another device — jump there?" (like Play Books).
-  - Annotations: merged by id (union). Deletes are tombstones (`deleted_at`) so they spread to other devices instead of coming back.
-  - Library/collections/preferences: last write wins per item.
-- **Same book on two phones** is recognised by its file hash, so it's never uploaded twice.
-- **Cloud-only books:** books in Drive but not on this phone show a cloud badge and download when opened. "Remove download" frees space but keeps the Drive copy; "Delete from library and Drive" moves the Drive file to trash.
-- **Settings:** back up books on/off, sync progress & highlights on/off, only on Wi-Fi, Drive space used, "Sync now", sign out (keeps local books).
-- **Limits:** files count against the user's Google storage (15 GB free); show a clear error when Drive is full.
+**When:** at start, on return to the app, 30 seconds after the last change, on leaving the app, and with "Sync now". There is no sync while the app is closed.
+
+**Books only in Drive** show a cloud and download when tapped; the MD5 must match the book's id. "Remove download" frees space and keeps the Drive copy.
+
+**Signing out** keeps the books on this device. Books that are only in Drive leave the library until the next sign-in.
+
+Files count against the user's Google storage; when Drive is full, Settings says so.
 
 ---
 
@@ -300,13 +287,12 @@ annotations  id, book_id, type (bookmark|highlight), position, text, note, color
 collections  id, name, updated_at, deleted_at
 collection_books  collection_id, book_id
 preferences  key (PK), value (JSON), updated_at
-sync_outbox  id, entity (book|progress|annotation|collection|pref), entity_id,
-             op (upsert|delete|upload_file), created_at, attempts
-sync_state   key (PK), value     -- drive page token, last sync time, account id
+removed_books  id (PK), removed_at
+sync_files   name (PK), file_id, checksum, content     -- Drive documents as last seen
 ```
 
 Indexes: `books.hash`, `books.title`, `books.last_opened_at`, `annotations.book_id`.
-Migrations are a hand-written, append-only list in `src/data/schema.ts`, run at startup. So far there are `books`, `progress`, `annotations`, `collections`, `collection_books` and `preferences`; the other tables and columns come with their milestones. `books.id` is the file's MD5, so there is no separate hash column.
+Migrations are a hand-written, append-only list in `src/data/schema.ts`, run at startup. `books.id` is the file's MD5, so there is no separate hash column.
 
 ---
 
@@ -315,17 +301,18 @@ Migrations are a hand-written, append-only list in `src/data/schema.ts`, run at 
 ```
 aklat/
   src/
-    app/                     Screens: _layout, index (Library), storage, reader/[id]; +native-intent (files from other apps)
+    app/                     Screens: _layout, index (Library), settings, storage, reader/[id]; +native-intent (files from other apps)
     ui/                      Theme, sheets, slider, book cover
     services/                importer, ImportProvider, incoming, useLibrary, shelf (sorting and searching the library), removeBook, dictionary, wordForms, useAnnotations, usePositionSaver, useReaderSettings
     formats/                 detect.ts, epub.ts, source.ts
-    data/                    schema.ts, repository.ts, position.ts, status.ts, db.ts, dictionary.ts, files.ts
+    data/                    schema.ts, repository.ts, syncStore.ts, position.ts, status.ts, db.ts, dictionary.ts, files.ts
+    sync/                    documents.ts (merging), drive.ts (Drive requests), sync.ts, account.ts (sign-in), SyncProvider.tsx
     engines/                 bridge.ts, ReaderFrame.tsx, BookInspector.tsx, answer.ts, generated/ (built reader pages)
   reader-web/                main.js (foliate-js), pages.js, viewer.js, pdf.js, comic.js, search.js, bridge.js, build.mjs
   tests/
 ```
 
-Files ending in `.web.ts(x)` only serve the browser preview used in development. Later milestones add `auth/` and `sync/` (see 4.8).
+Files ending in `.web.ts(x)` only serve the browser preview used in development.
 
 ---
 
@@ -347,7 +334,7 @@ Files ending in `.web.ts(x)` only serve the browser preview used in development.
 3. **M3 — More formats — built:** PDF, MOBI/AZW3, FB2 (also zipped) and CBZ. Tested on the Android emulator. AZW3 and iOS are untested.
 4. **M4 — Annotations — built:** bookmarks in every format, highlights and notes in text books, search in text books and PDFs. Tested on the Android emulator; iOS is untested. PDFs with real text got selection, highlights and notes after it: `reader-web/pdf-text.js` lays invisible text from PDF.js over each page. Scans have no text to select. An offline English dictionary was added after it.
 5. **M5 — Library polish — built:** sorting, search by title or author, collections (a book can be in several), and a storage page with each book's size. iOS is untested.
-6. **M6 — Google sign-in + Drive sync:** sign-in, book backup to Drive, progress/annotation sync, cloud-only books, Settings sync section.
+6. **M6 — Google sign-in + Drive sync — built:** sign-in, book backup to Drive, progress/annotation sync, cloud-only books, Settings sync section. Tested against a pretend Drive (`tests/sync.test.ts`) and with a real account on the Android emulator, including restoring on an emptied phone. iOS has no client ID yet.
 7. **M7 — Release:** Google OAuth consent screen + verification, EAS Build for Play Store and App Store, icons, splash screen.
 8. **Later:** text-to-speech, dictionaries in other languages, OPDS catalogs.
 
@@ -359,4 +346,4 @@ Design: Figma prototype "Ebook Reader — Mobile Prototype" (dark, shadcn style)
 
 - App name is **Aklat** (also the Drive folder name). Check for conflicts with other apps before a store release.
 - App ID is `com.aklat.reader` for now. It can't change after the first store release.
-- Should sign-in be offered at first launch (current design) or only from Settings?
+- Should sign-in be offered at first launch (as in the prototype) or only from Settings (as built)?

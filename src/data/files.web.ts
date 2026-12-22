@@ -2,6 +2,7 @@
 
 import { sourceOf } from '../formats/source';
 import type { BookFile, StagedFile } from '../services/importer';
+import type { Transport } from '../sync/drive';
 import type { OpenBook } from './files';
 
 const files = new Map<string, Uint8Array<ArrayBuffer>>();
@@ -35,6 +36,13 @@ export function fileUri(path: string) {
 }
 
 export const removeFile = (path: string) => void files.delete(path);
+
+const unavailable = async (): Promise<never> => {
+  throw new Error('The preview doesn’t sync');
+};
+export const md5Of: (path: string) => Promise<string> = unavailable;
+export const uploadFile: Transport['upload'] = unavailable;
+export const downloadFile: Transport['download'] = unavailable;
 
 export async function openBook(path: string): Promise<OpenBook> {
   const bytes = files.get(path);

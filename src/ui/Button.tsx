@@ -21,7 +21,7 @@ export function Button({ label, variant = 'primary', onPress }: Props) {
 }
 
 const styles = StyleSheet.create({
-  button: { height: 40, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 8 },
+  button: { height: 40, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
   outline: { borderWidth: 1, borderColor: colors.border },
   primary: { backgroundColor: colors.primary },
   destructive: { backgroundColor: colors.destructiveButton },

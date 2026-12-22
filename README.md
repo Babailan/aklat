@@ -2,12 +2,13 @@
 
 A mobile app for reading your own ebooks, built with React Native and Expo. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-**Works today (milestones 1 to 5):**
+**Works today (milestones 1 to 6):**
 - **Formats:** EPUB, PDF, MOBI, AZW3, FB2 and CBZ comics. Books with DRM or a password can't be opened.
 - **Library:** covers, progress, filters, sorting, search, your own collections, and a storage page. A new library starts with a short sample book.
 - **Reader:** page or scroll layout, contents, themes, fonts, text size, and zoom for PDFs and comics. Your place is saved in every book.
 - **Marks and search:** bookmarks in every format, highlights and notes wherever text can be selected (not in comics or scanned PDFs), and search inside a book.
 - **Dictionary:** hold a word and tap Define, also in PDFs that are not scans. English, works offline. Anything it does not have can be searched in your browser.
+- **Google Drive:** sign in from Settings to keep your books, place and notes in your own Drive and read on with another phone. Needs a standalone build.
 - **From other apps:** open or share a book into Aklat. Expo Go can't receive files, so this needs a standalone build.
 
 ## Run it
@@ -39,6 +40,7 @@ npx tsx tests/make-sample.ts   # writes sample books to tests/out
 | `src/services` | Importing, library, settings, saving positions |
 | `src/formats` | Reading book files' details |
 | `src/data` | Database and file storage |
+| `src/sync` | Google sign-in and syncing with Drive |
 | `src/engines` | The reader frame and its messages |
 | `reader-web` | The two pages inside the reader: text books (foliate-js), and PDFs and comics (PDF.js) |
 

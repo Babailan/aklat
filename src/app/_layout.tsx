@@ -13,6 +13,7 @@ import { useEffect } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ImportProvider } from '../services/ImportProvider';
+import { SyncProvider } from '../sync/SyncProvider';
 import { colors } from '../ui/theme';
 
 SplashScreen.preventAutoHideAsync();
@@ -33,12 +34,15 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <StatusBar style="light" />
       <ImportProvider>
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-          <Stack.Screen name="index" />
-          <Stack.Screen name="storage" />
-          {/* Swiping back would fight with swiping pages. */}
-          <Stack.Screen name="reader/[id]" options={{ gestureEnabled: false, animation: 'fade' }} />
-        </Stack>
+        <SyncProvider>
+          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+            <Stack.Screen name="index" />
+            <Stack.Screen name="settings" />
+            <Stack.Screen name="storage" />
+            {/* Swiping back would fight with swiping pages. */}
+            <Stack.Screen name="reader/[id]" options={{ gestureEnabled: false, animation: 'fade' }} />
+          </Stack>
+        </SyncProvider>
       </ImportProvider>
     </SafeAreaProvider>
   );

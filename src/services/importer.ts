@@ -5,7 +5,12 @@ import { drmError, ImportError } from '../formats/errors';
 import type { ByteSource } from '../formats/source';
 
 /** A file to import, from the picker or another app. */
-export type BookFile = { uri: string; name: string };
+export type BookFile = {
+  uri: string;
+  name: string;
+  /** Now, unless given. */
+  addedAt?: number;
+};
 
 /** The app's own copy of a file being imported. */
 export type StagedFile = ByteSource & {
@@ -77,7 +82,15 @@ async function importBook(
   const saved: string[] = [];
   try {
     const id = file.md5;
-    if (await repository.getBook(id)) return { id, isNew: false };
+    const existing = await repository.getBook(id);
+    if (existing) {
+      // It was only in Drive, and now its file is here after all.
+      if (!existing.onDevice) {
+        await file.keep(`${id}.${existing.format}`);
+        await repository.sync.setOnDevice(id, true);
+      }
+      return { id, isNew: false };
+    }
 
     const format = detectFormat(file);
     if (!format) throw new ImportError('Aklat can’t open this type of file.');
@@ -99,7 +112,7 @@ async function importBook(
       title: details.title ?? name,
       author: details.author,
       language: details.language,
-      addedAt: Date.now(),
+      addedAt: asset.addedAt ?? Date.now(),
     });
     return { id, isNew: true };
   } catch (error) {

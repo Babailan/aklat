@@ -1,7 +1,7 @@
-import { useRouter } from 'expo-router';
+import { useNavigation, useRouter } from 'expo-router';
 import {
-  ArrowDownAZ, BookOpen, CalendarPlus, ChevronDown, Clock, Ellipsis, FolderOpen, HardDrive, type LucideIcon,
-  Pencil, Plus, Search, Trash2, UserRound, X,
+  ArrowDownAZ, BookOpen, CalendarPlus, ChevronDown, Clock, Cloud, Ellipsis, FolderOpen, type LucideIcon,
+  Pencil, Plus, Search, Settings, Trash2, UserRound, X,
 } from 'lucide-react-native';
 import { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -13,10 +13,12 @@ import { getRepository } from '../data/db';
 import type { Collection, LibraryBook, Repository } from '../data/repository';
 import { type ReadingStatus, statusOf } from '../data/status';
 import { type ImportState, useImport } from '../services/ImportProvider';
-import { confirmRemoval } from '../services/removeBook';
+import { confirmDownloadRemoval, confirmRemoval } from '../services/removeBook';
 import { type LibrarySort, searchBooks, sortBooks } from '../services/shelf';
 import { useLibrary } from '../services/useLibrary';
 import { useLibrarySort } from '../services/useLibrarySort';
+import { NotInDriveError } from '../sync/sync';
+import { useSync } from '../sync/SyncProvider';
 import { AlertDialog, type DialogContent } from '../ui/AlertDialog';
 import { BookCover } from '../ui/BookCover';
 import { BookSheet } from '../ui/BookSheet';
@@ -55,6 +57,8 @@ export default function LibraryScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const router = useRouter();
+  const navigation = useNavigation();
+  const { account, status: syncStatus, downloads, download, removeDownload } = useSync();
   const { books, collections, error } = useLibrary();
   const [sort, setSort] = useLibrarySort();
   const { state, ready, pickAndImport, dismiss } = useImport();
@@ -73,7 +77,20 @@ export default function LibraryScreen() {
 
   const columns = Math.max(3, Math.floor((width - PADDING * 2 + GAP) / (150 + GAP)));
   const cell = Math.floor((width - PADDING * 2 - GAP * (columns - 1)) / columns);
-  const open = (book: LibraryBook) => router.push({ pathname: '/reader/[id]', params: { id: book.id } });
+  const read = (book: LibraryBook) => router.push({ pathname: '/reader/[id]', params: { id: book.id } });
+  const open = (book: LibraryBook) => {
+    if (book.onDevice) return read(book);
+    if (book.id in downloads) return;
+    download(book)
+      // Unless they went on to something else in the meantime.
+      .then(() => navigation.isFocused() && read(book))
+      .catch((e) => {
+        console.warn(e);
+        setDialog(e instanceof NotInDriveError
+          ? { title: 'Still uploading', message: 'This book isn’t in your Google Drive yet. Open Aklat on the device you added it with, and leave it open on Wi-Fi until it has synced.' }
+          : { title: 'Couldn’t download the book', message: 'Check your connection and try again.' });
+      });
+  };
   const current = books?.find((book) => statusOf(book) === 'reading' && book.lastOpenedAt);
   const searching = query != null;
   const collection = collections.find(({ id }) => filter === inCollection(id));
@@ -88,6 +105,9 @@ export default function LibraryScreen() {
   const status = FILTERS.find(({ key }) => key === filter && key !== 'all');
   const heading = collection?.name ?? status?.label ?? 'All books';
   const busy = state.phase === 'running';
+  const place = !account ? 'On this device'
+    : syncStatus.phase === 'running' ? 'Syncing…'
+    : syncStatus.phase === 'failed' ? 'Couldn’t sync' : 'In your Google Drive';
 
   // Back leaves the search before it leaves the app.
   useEffect(() => {
@@ -181,7 +201,7 @@ export default function LibraryScreen() {
             <View style={styles.row}>
               <View style={styles.grow}>
                 <Text style={type.display} accessibilityRole="header">Library</Text>
-                <Text style={type.caption}>{countOf(books.length)} · On this device</Text>
+                <Text style={type.caption}>{countOf(books.length)} · {place}</Text>
               </View>
               {books.length ? (
                 <Pressable style={styles.icon} onPress={() => setQuery('')} accessibilityRole="button"
@@ -189,9 +209,9 @@ export default function LibraryScreen() {
                   <Search size={20} color={colors.text} />
                 </Pressable>
               ) : null}
-              <Pressable style={styles.icon} onPress={() => router.push('/storage')} accessibilityRole="button"
-                accessibilityLabel="Storage">
-                <HardDrive size={20} color={colors.text} />
+              <Pressable style={styles.icon} onPress={() => router.push('/settings')} accessibilityRole="button"
+                accessibilityLabel="Settings">
+                <Settings size={20} color={colors.text} />
               </Pressable>
             </View>
             {current ? (
@@ -275,7 +295,12 @@ export default function LibraryScreen() {
             accessibilityRole="button"
             accessibilityHint="Hold for more options"
           >
-            <BookCover book={item} />
+            <View>
+              <BookCover book={item} />
+              {item.onDevice ? null : (
+                <View style={styles.cloud} accessibilityLabel="Only in Google Drive"><Cloud size={14} color={colors.text} /></View>
+              )}
+            </View>
             <Text style={[type.label, styles.bookTitle]} numberOfLines={2}>{item.title}</Text>
             <View style={styles.row}>
               <Text style={[type.caption, styles.grow]} numberOfLines={1}>{item.author}</Text>
@@ -283,7 +308,9 @@ export default function LibraryScreen() {
                 <Text style={type.caption}>{statusOf(item) === 'finished' ? 'Done' : percent(item)}</Text>
               )}
             </View>
-            {statusOf(item) === 'unread' ? null : (
+            {item.id in downloads ? (
+              <View style={styles.bookProgress}><ProgressBar value={downloads[item.id]} /></View>
+            ) : statusOf(item) === 'unread' ? null : (
               <View style={styles.bookProgress}><ProgressBar value={statusOf(item) === 'finished' ? 1 : item.fraction ?? 0} /></View>
             )}
           </Pressable>
@@ -300,7 +327,7 @@ export default function LibraryScreen() {
         )}
       </View>
 
-      <Sheet visible={adding} title="Add books" subtitle="Books are copied into the app and stay on this device."
+      <Sheet visible={adding} title="Add books" subtitle={account ? 'Books are copied into the app and backed up to your Google Drive.' : 'Books are copied into the app and stay on this device.'}
         onClose={() => setAdding(false)}>
         <OptionRow icon={FolderOpen} label="Choose files" detail="EPUB, PDF, MOBI, AZW3, FB2 and CBZ" onPress={importFiles} />
         <Text style={[type.caption, styles.note]}>
@@ -343,9 +370,13 @@ export default function LibraryScreen() {
           open(book);
         }}
         onFinished={markFinished}
+        onRemoveDownload={account && held?.onDevice && held.driveFileId ? (book) => {
+          setHolding(false);
+          afterSheet(() => confirmDownloadRemoval(book, removeDownload, setDialog));
+        } : undefined}
         onRemove={(book) => {
           setHolding(false);
-          afterSheet(() => confirmRemoval(book, setDialog));
+          afterSheet(() => confirmRemoval(book, account != null, setDialog));
         }}
         onCollections={() => {
           setHolding(false);
@@ -448,6 +479,9 @@ const styles = StyleSheet.create({
   nothing: { color: colors.textMuted },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 40 },
   bookTitle: { marginTop: 8, marginBottom: 2, fontSize: 13, lineHeight: 17 },
+  cloud: {
+    position: 'absolute', right: 6, top: 6, padding: 5, borderRadius: 6, backgroundColor: colors.scrim,
+  },
   bookProgress: { marginTop: 6 },
   bottom: { position: 'absolute', left: PADDING, right: PADDING, alignItems: 'flex-end', gap: 12 },
   import: {

@@ -1,4 +1,4 @@
-import { Directory, File, FileMode, Paths } from 'expo-file-system';
+import { Directory, File, FileMode, Paths, UploadType } from 'expo-file-system';
 
 import type { ByteSource } from '../formats/source';
 import type { BookFile, StagedFile } from '../services/importer';
@@ -75,6 +75,40 @@ export const fileUri = (path: string) => inDocuments(path).uri;
 export function removeFile(path: string) {
   const file = inDocuments(path);
   if (file.exists) file.delete();
+}
+
+export const md5Of = async (path: string) => (await inDocuments(path).digest('MD5')).toLowerCase();
+
+const partOf = (done: number, total: number) => (total > 0 ? Math.min(done / total, 1) : 0);
+
+export async function uploadFile(
+  path: string, url: string, headers: Record<string, string>, onProgress?: (part: number) => void,
+) {
+  return inDocuments(path).upload(url, {
+    httpMethod: 'PUT',
+    uploadType: UploadType.BINARY_CONTENT,
+    headers,
+    onProgress: ({ bytesSent, totalBytes }) => onProgress?.(partOf(bytesSent, totalBytes)),
+  });
+}
+
+export async function downloadFile(
+  url: string, path: string, headers: Record<string, string>, onProgress?: (part: number) => void,
+) {
+  const file = inDocuments(path);
+  file.parentDirectory.create({ intermediates: true, idempotent: true });
+  // Under another name until it's complete.
+  const partial = inDocuments(`${path}.part`);
+  if (partial.exists) partial.delete();
+  try {
+    await File.downloadFileAsync(url, partial, {
+      headers, onProgress: ({ bytesWritten, totalBytes }) => onProgress?.(partOf(bytesWritten, totalBytes)),
+    });
+    await partial.move(file, { overwrite: true });
+  } finally {
+    const left = inDocuments(`${path}.part`);
+    if (left.exists) left.delete();
+  }
 }
 
 export async function openBook(path: string): Promise<OpenBook> {

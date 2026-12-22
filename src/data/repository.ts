@@ -1,10 +1,11 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import type { SqliteRemoteResult } from 'drizzle-orm/sqlite-proxy';
 
 import { comparePositions } from './position';
-import { annotations, books, collectionBooks, collections, preferences, progress } from './schema';
+import { annotations, books, collectionBooks, collections, preferences, progress, removedBooks } from './schema';
 import { FINISHED_FROM } from './status';
+import { createSyncStore } from './syncStore';
 
 export type Database = BaseSQLiteDatabase<'async', SqliteRemoteResult>;
 export type NewBook = typeof books.$inferInsert;
@@ -39,6 +40,9 @@ export function createRepository(db: Database) {
         addedAt: books.addedAt,
         lastOpenedAt: books.lastOpenedAt,
         finished: books.finished,
+        finishedAt: books.finishedAt,
+        onDevice: books.onDevice,
+        driveFileId: books.driveFileId,
         cfi: progress.cfi,
         fraction: progress.fraction,
         chapter: progress.chapter,
@@ -47,6 +51,8 @@ export function createRepository(db: Database) {
       .leftJoin(progress, eq(progress.bookId, books.id));
 
   return {
+    sync: createSyncStore(db, changed),
+
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -64,7 +70,12 @@ export function createRepository(db: Database) {
       changed();
     },
 
-    async deleteBook(id: string) {
+    /** `everywhere` also deletes it from Drive and other phones, at the next sync. */
+    async deleteBook(id: string, everywhere = false, at = Date.now()) {
+      if (everywhere) {
+        await db.insert(removedBooks).values({ id, removedAt: at })
+          .onConflictDoUpdate({ target: removedBooks.id, set: { removedAt: at } });
+      }
       await db.delete(books).where(eq(books.id, id));
       changed();
     },
@@ -74,8 +85,8 @@ export function createRepository(db: Database) {
       changed();
     },
 
-    async setFinished(id: string, finished: boolean) {
-      await db.update(books).set({ finished }).where(eq(books.id, id));
+    async setFinished(id: string, finished: boolean, at = Date.now()) {
+      await db.update(books).set({ finished, finishedAt: at }).where(eq(books.id, id));
       changed();
     },
 
@@ -88,7 +99,7 @@ export function createRepository(db: Database) {
       // "Not finished" has done its work once they read an earlier part again, so
       // reaching the end counts from here on.
       if (position.fraction < FINISHED_FROM) {
-        await db.update(books).set({ finished: null })
+        await db.update(books).set({ finished: null, finishedAt: at })
           .where(and(eq(books.id, bookId), eq(books.finished, false)));
       }
       changed();
@@ -99,6 +110,7 @@ export function createRepository(db: Database) {
         .select({ id: collections.id, name: collections.name, bookId: collectionBooks.bookId })
         .from(collections)
         .leftJoin(collectionBooks, eq(collectionBooks.collectionId, collections.id))
+        .where(isNull(collections.deletedAt))
         .orderBy(sql`${collections.name} COLLATE NOCASE`, collections.id);
       const found = new Map<string, Collection>();
       for (const { id, name, bookId } of rows) {
@@ -122,8 +134,9 @@ export function createRepository(db: Database) {
     },
 
     /** The books in it stay in the library. */
-    async deleteCollection(id: string) {
-      await db.delete(collections).where(eq(collections.id, id));
+    async deleteCollection(id: string, at = Date.now()) {
+      await db.delete(collectionBooks).where(eq(collectionBooks.collectionId, id));
+      await db.update(collections).set({ deletedAt: at, updatedAt: at }).where(eq(collections.id, id));
       changed();
     },
 
@@ -139,19 +152,22 @@ export function createRepository(db: Database) {
 
     /** In the order they appear in the book. */
     listAnnotations: async (bookId: string): Promise<Annotation[]> =>
-      (await db.select().from(annotations).where(eq(annotations.bookId, bookId)))
+      (await db.select().from(annotations).where(and(eq(annotations.bookId, bookId), isNull(annotations.deletedAt))))
         .sort((a, b) => comparePositions(a.position, b.position)),
 
     async addAnnotation(bookId: string, annotation: NewAnnotation, at = Date.now()) {
       await db.insert(annotations).values({ ...annotation, bookId, createdAt: at, updatedAt: at });
+      changed();
     },
 
     async updateAnnotation(id: string, changes: Partial<Pick<Annotation, 'note' | 'color'>>, at = Date.now()) {
       await db.update(annotations).set({ ...changes, updatedAt: at }).where(eq(annotations.id, id));
+      changed();
     },
 
-    async deleteAnnotation(id: string) {
-      await db.delete(annotations).where(eq(annotations.id, id));
+    async deleteAnnotation(id: string, at = Date.now()) {
+      await db.update(annotations).set({ text: null, note: null, deletedAt: at, updatedAt: at }).where(eq(annotations.id, id));
+      changed();
     },
 
     async getPreference<T>(key: string): Promise<T | null> {

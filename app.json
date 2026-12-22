@@ -345,6 +345,9 @@
       "expo-asset"
     ],
     "scheme": "aklat",
-    "backgroundColor": "#09090B"
+    "backgroundColor": "#09090B",
+    "extra": {
+      "googleWebClientId": "1058655572555-081307fckct9e42k7p50hhhtfdkn7nlq.apps.googleusercontent.com"
+    }
   }
 }

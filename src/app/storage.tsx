@@ -5,9 +5,11 @@ import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { freeSpace } from '../data/files';
-import { confirmRemoval } from '../services/removeBook';
+import type { LibraryBook } from '../data/repository';
+import { confirmDownloadRemoval, confirmRemoval } from '../services/removeBook';
 import { formatSize } from '../services/shelf';
 import { useLibrary } from '../services/useLibrary';
+import { useSync } from '../sync/SyncProvider';
 import { AlertDialog, type DialogContent } from '../ui/AlertDialog';
 import { BookCover } from '../ui/BookCover';
 import { countOf } from '../ui/CollectionsSheet';
@@ -18,7 +20,11 @@ import { colors, type } from '../ui/theme';
 export default function StorageScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { books, error } = useLibrary();
+  const { books: all, error } = useLibrary();
+  const { account, removeDownload } = useSync();
+  const books = useMemo(() => all?.filter(({ onDevice }) => onDevice) ?? null, [all]);
+  const remove = (book: LibraryBook) => (account && book.driveFileId
+    ? confirmDownloadRemoval(book, removeDownload, setDialog) : confirmRemoval(book, account != null, setDialog));
   const [dialog, setDialog] = useState<DialogContent | null>(null);
   const largest = useMemo(() => (books ? [...books].sort((a, b) => b.fileSize - a.fileSize) : undefined), [books]);
   const used = books?.reduce((sum, book) => sum + book.fileSize, 0) ?? 0;
@@ -27,7 +33,7 @@ export default function StorageScreen() {
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 6 }]}>
-      <PageHeader title="Storage" subtitle="On this device" backLabel="Back to library" onBack={() => router.back()} />
+      <PageHeader title="Storage" subtitle="On this device" backLabel="Back" onBack={() => router.back()} />
       <FlatList
         data={largest}
         keyExtractor={(book) => book.id}
@@ -51,11 +57,12 @@ export default function StorageScreen() {
               <Text style={type.label} numberOfLines={2}>{item.title}</Text>
               <Text style={type.caption} numberOfLines={1}>
                 {formatSize(item.fileSize)} · {item.format.toUpperCase()}
+                {account && item.driveFileId ? ' · Also in Drive' : ''}
               </Text>
             </View>
             <Pressable
               style={styles.remove}
-              onPress={() => confirmRemoval(item, setDialog)}
+              onPress={() => remove(item)}
               accessibilityRole="button"
               accessibilityLabel={`Remove ${item.title}`}
             >

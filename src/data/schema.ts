@@ -17,6 +17,12 @@ export const books = sqliteTable('books', {
   lastOpenedAt: integer('last_opened_at'),
   /** Set by the reader. Null means it follows from the progress. */
   finished: integer('finished', { mode: 'boolean' }),
+  /** When `finished` was last set or cleared. */
+  finishedAt: integer('finished_at'),
+  /** False for books that are only in Google Drive. */
+  onDevice: integer('on_device', { mode: 'boolean' }).notNull().default(true),
+  /** The book's file in Google Drive, if it's there. */
+  driveFileId: text('drive_file_id'),
 });
 
 export const progress = sqliteTable('progress', {
@@ -46,6 +52,8 @@ export const annotations = sqliteTable('annotations', {
   chapter: text('chapter'),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
+  /** Kept after deleting, so that other phones delete it too. */
+  deletedAt: integer('deleted_at'),
 });
 
 export const collections = sqliteTable('collections', {
@@ -53,12 +61,28 @@ export const collections = sqliteTable('collections', {
   id: text('id').primaryKey().default(sql`(lower(hex(randomblob(16))))`),
   name: text('name').notNull(),
   updatedAt: integer('updated_at').notNull(),
+  /** As in `annotations`. */
+  deletedAt: integer('deleted_at'),
 });
 
 export const collectionBooks = sqliteTable('collection_books', {
   collectionId: text('collection_id').notNull().references(() => collections.id, { onDelete: 'cascade' }),
   bookId: text('book_id').notNull().references(() => books.id, { onDelete: 'cascade' }),
 }, (table) => [primaryKey({ columns: [table.collectionId, table.bookId] })]);
+
+/** Books deleted while signed in, so that they go from Drive and other phones as well. */
+export const removedBooks = sqliteTable('removed_books', {
+  id: text('id').primaryKey(),
+  removedAt: integer('removed_at').notNull(),
+});
+
+/** The documents in Drive as this phone last saw them. */
+export const syncFiles = sqliteTable('sync_files', {
+  name: text('name').primaryKey(),
+  fileId: text('file_id').notNull(),
+  checksum: text('checksum').notNull(),
+  content: text('content').notNull(),
+});
 
 export const preferences = sqliteTable('preferences', {
   key: text('key').primaryKey(),
@@ -112,4 +136,14 @@ export const migrations = [
     PRIMARY KEY (collection_id, book_id)
   );
   CREATE INDEX collection_books_book ON collection_books (book_id);`,
+  `ALTER TABLE books ADD COLUMN finished_at INTEGER;
+  ALTER TABLE books ADD COLUMN on_device INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE books ADD COLUMN drive_file_id TEXT;
+  UPDATE books SET finished_at = coalesce(last_opened_at, added_at) WHERE finished IS NOT NULL;
+  ALTER TABLE annotations ADD COLUMN deleted_at INTEGER;
+  ALTER TABLE collections ADD COLUMN deleted_at INTEGER;
+  CREATE TABLE removed_books (id TEXT PRIMARY KEY NOT NULL, removed_at INTEGER NOT NULL);
+  CREATE TABLE sync_files (
+    name TEXT PRIMARY KEY NOT NULL, file_id TEXT NOT NULL, checksum TEXT NOT NULL, content TEXT NOT NULL
+  );`,
 ];
