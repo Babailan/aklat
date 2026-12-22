@@ -17,17 +17,19 @@ import type { ReaderEvent, RelocatedEvent, Selection, TocItem } from '../../engi
 import { ReaderFrame } from '../../engines/ReaderFrame';
 import type { ReaderFrameHandle } from '../../engines/ReaderFrame.types';
 import { hasFixedPages } from '../../formats/detect';
+import { canDefine } from '../../services/dictionary';
 import { useAnnotations } from '../../services/useAnnotations';
 import { usePositionSaver } from '../../services/usePositionSaver';
 import { useReaderSettings } from '../../services/useReaderSettings';
+import { webSearchUrl } from '../../services/webSearch';
 import { AlertDialog, type DialogContent } from '../../ui/AlertDialog';
-import { ContentsSheet } from '../../ui/ContentsSheet';
+import { ContentsScreen } from '../../ui/ContentsScreen';
+import { DefinitionSheet } from '../../ui/DefinitionSheet';
 import { DisplaySheet } from '../../ui/DisplaySheet';
 import { HighlightBar } from '../../ui/HighlightBar';
 import { NoteDialog } from '../../ui/NoteDialog';
-import { NotesSheet } from '../../ui/NotesSheet';
+import { NotesScreen } from '../../ui/NotesScreen';
 import { SearchScreen, type SearchResults } from '../../ui/SearchScreen';
-import { afterSheet } from '../../ui/Sheet';
 import { Slider } from '../../ui/Slider';
 import { colors, highlightColors, pageThemes, toPageStyle, type, type ReaderSettings } from '../../ui/theme';
 
@@ -100,6 +102,7 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
   const [here, setHere] = useState<string[]>([]);
   const [marked, setMarked] = useState<Marked | null>(null);
   const [noteFor, setNoteFor] = useState<Marked | null>(null);
+  const [defining, setDefining] = useState<string | null>(null);
   const [results, setResults] = useState<SearchResults | null>(null);
   const searchId = useRef(0);
 
@@ -115,6 +118,7 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
   }, [annotations, opened]);
 
   const fixed = hasFixedPages(book.format);
+  const pictures = book.format === 'cbz';
   const theme = pageThemes[settings.theme];
   const chapterName = place?.chapter == null ? null : (chapters[place.chapter]?.label ?? null);
 
@@ -153,12 +157,18 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
     setMarked(null);
     if (!annotation.note) return remove();
     // Only what the reader wrote can't be brought back with a tap.
-    setSheet(null);
-    afterSheet(() => setDialog({
+    setDialog({
       title: 'Remove this highlight?',
       message: 'Your note is removed with it.',
       action: { label: 'Remove', destructive: true, onPress: remove },
-    }));
+    });
+  };
+
+  const searchWeb = (text: string) => {
+    setDefining(null);
+    stopMarking();
+    Linking.openURL(webSearchUrl(text)).catch(() =>
+      setDialog({ title: 'Couldn’t open a browser', message: 'Check that your phone has a web browser.' }));
   };
 
   const search = (query: string) => {
@@ -248,6 +258,9 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
   if (error) return <ReaderError message={error} />;
 
   const percent = Math.round((place?.fraction ?? 0) * 100);
+  // iOS shows a dialog over a page only from inside that page.
+  const alert = <AlertDialog content={dialog} onClose={() => setDialog(null)} />;
+
   return (
     <View style={[styles.screen, { backgroundColor: theme.background }]}>
       <StatusBar hidden={!controls} style="light" animated />
@@ -280,7 +293,7 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
             <Text style={type.label} numberOfLines={1}>{book.title}</Text>
             <Text style={type.caption} numberOfLines={1}>{chapterName ?? book.author}</Text>
           </View>
-          {place && book.format !== 'cbz' ? (
+          {place && !pictures ? (
             <Pressable onPress={() => setSheet('search')} style={styles.back} accessibilityRole="button" accessibilityLabel="Search in book">
               <Search size={19} color={colors.text} />
             </Pressable>
@@ -310,16 +323,15 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
           </View>
           <View style={styles.actions}>
             <Action icon={List} label="Contents" onPress={() => setSheet('contents')} />
-            <Action icon={fixed ? Bookmark : Highlighter} label={fixed ? 'Bookmarks' : 'Notes'} onPress={() => setSheet('notes')} />
+            <Action icon={pictures ? Bookmark : Highlighter} label={pictures ? 'Bookmarks' : 'Notes'} onPress={() => setSheet('notes')} />
             <Action icon={Type} label="Display" onPress={() => setSheet('display')} />
           </View>
         </View>
       ) : null}
 
-      <ContentsSheet
+      <ContentsScreen
         visible={sheet === 'contents'}
-        title={book.title}
-        author={book.author}
+        bookTitle={book.title}
         toc={chapters}
         current={place?.chapter ?? null}
         onClose={() => setSheet(null)}
@@ -329,9 +341,10 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
           if (href) frame.current?.send({ type: 'goTo', target: href });
         }}
       />
-      <NotesSheet
+      <NotesScreen
         visible={sheet === 'notes'}
-        fixedPages={fixed}
+        bookTitle={book.title}
+        pictures={pictures}
         annotations={annotations}
         onClose={() => setSheet(null)}
         onSelect={({ position }) => {
@@ -340,7 +353,9 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
           frame.current?.send({ type: 'goTo', target: position });
         }}
         onRemove={removeAnnotation}
-      />
+      >
+        {sheet === 'notes' ? alert : null}
+      </NotesScreen>
       <SearchScreen
         visible={sheet === 'search'}
         chapters={chapters}
@@ -358,6 +373,8 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
           color={marked.highlight?.color ?? null}
           note={marked.highlight?.note ?? null}
           edge={marked.y > 0.6 ? { top: pageInsets.top + 12 } : { bottom: pageInsets.bottom + 16 }}
+          onDefine={canDefine(marked.text) ? () => setDefining(marked.text) : undefined}
+          onSearchWeb={() => searchWeb(marked.text)}
           onColor={(color) => saveHighlight(marked, { color })}
           onNote={() => setNoteFor(marked)}
           onCopy={() => {
@@ -366,6 +383,9 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
           }}
           onRemove={() => marked.highlight && removeAnnotation(marked.highlight)}
         />
+      ) : null}
+      {defining ? (
+        <DefinitionSheet text={defining} onSearchWeb={() => searchWeb(defining)} onClose={() => setDefining(null)} />
       ) : null}
       {noteFor ? (
         <NoteDialog
@@ -380,7 +400,7 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
         />
       ) : null}
       <DisplaySheet visible={sheet === 'display'} fixedPages={fixed} settings={settings} onChange={changeSettings} onClose={() => setSheet(null)} />
-      <AlertDialog content={dialog} onClose={() => setDialog(null)} />
+      {sheet === 'notes' ? null : alert}
     </View>
   );
 }

@@ -1,4 +1,4 @@
-import { Copy, type LucideIcon, SquarePen, Trash2 } from 'lucide-react-native';
+import { BookA, Copy, Globe, type LucideIcon, SquarePen, Trash2 } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { HighlightColor } from '../data/schema';
@@ -10,6 +10,9 @@ type Props = {
   note: string | null;
   /** Keeps the bar away from the text it's about. */
   edge: { top: number } | { bottom: number };
+  /** Left out for text that can't be in the dictionary; the web is offered instead. */
+  onDefine?: () => void;
+  onSearchWeb: () => void;
   onColor: (color: HighlightColor) => void;
   onNote: () => void;
   onCopy: () => void;
@@ -17,15 +20,24 @@ type Props = {
 };
 
 /** What can be done with selected text or a highlight. */
-export function HighlightBar({ color, note, edge, onColor, onNote, onCopy, onRemove }: Props) {
+export function HighlightBar({ color, note, edge, onDefine, onSearchWeb, onColor, onNote, onCopy, onRemove }: Props) {
   return (
     <View style={[styles.bar, edge]}>
-      {note ? <Text style={type.body} numberOfLines={5}>{note}</Text> : null}
+      {note ? <Text style={[type.body, styles.note]} numberOfLines={5}>{note}</Text> : null}
       <View style={styles.row}>
+        {onDefine
+          ? <Action icon={BookA} label="Define" onPress={onDefine} />
+          : <Action icon={Globe} label="Search web" onPress={onSearchWeb} />}
+        <Action icon={SquarePen} label={note ? 'Edit note' : 'Note'} onPress={onNote} />
+        <Action icon={Copy} label="Copy" onPress={onCopy} />
+        {color ? <Action icon={Trash2} label="Remove" destructive onPress={onRemove} /> : null}
+      </View>
+      <View style={[styles.row, styles.colors]}>
+        <Text style={[type.caption, styles.caption]}>Highlight</Text>
         {(Object.keys(highlightColors) as HighlightColor[]).map((key) => (
           <Pressable
             key={key}
-            style={styles.target}
+            style={styles.color}
             onPress={() => onColor(key)}
             accessibilityRole="button"
             accessibilityLabel={`Highlight in ${key}`}
@@ -36,10 +48,6 @@ export function HighlightBar({ color, note, edge, onColor, onNote, onCopy, onRem
             </View>
           </Pressable>
         ))}
-        <View style={styles.space} />
-        <Action icon={SquarePen} label={note ? 'Edit note' : 'Add note'} onPress={onNote} />
-        <Action icon={Copy} label="Copy" onPress={onCopy} />
-        {color ? <Action icon={Trash2} label="Remove highlight" destructive onPress={onRemove} /> : null}
       </View>
     </View>
   );
@@ -47,20 +55,28 @@ export function HighlightBar({ color, note, edge, onColor, onNote, onCopy, onRem
 
 type ActionProps = { icon: LucideIcon; label: string; destructive?: boolean; onPress: () => void };
 
-const Action = ({ icon: Icon, label, destructive, onPress }: ActionProps) => (
-  <Pressable style={styles.target} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
-    <Icon size={19} color={destructive ? colors.destructive : colors.text} />
-  </Pressable>
-);
+function Action({ icon: Icon, label, destructive, onPress }: ActionProps) {
+  const color = destructive ? colors.destructive : colors.text;
+  return (
+    <Pressable style={({ pressed }) => [styles.action, pressed && styles.pressed]} onPress={onPress} accessibilityRole="button">
+      <Icon size={19} color={color} />
+      <Text style={[type.caption, { color }]} numberOfLines={1}>{label}</Text>
+    </Pressable>
+  );
+}
 
 const styles = StyleSheet.create({
   bar: {
     position: 'absolute', left: 16, right: 16, maxWidth: 440, marginHorizontal: 'auto', padding: 8, gap: 4,
     borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background,
   },
+  note: { paddingHorizontal: 8, paddingTop: 4 },
   row: { flexDirection: 'row', alignItems: 'center' },
-  target: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
+  action: { flex: 1, alignItems: 'center', gap: 5, paddingVertical: 9, borderRadius: 8 },
+  pressed: { backgroundColor: colors.muted },
+  colors: { paddingLeft: 8, paddingTop: 4, borderTopWidth: 1, borderTopColor: colors.border },
+  caption: { flex: 1 },
+  color: { width: 46, height: 42, alignItems: 'center', justifyContent: 'center' },
   ring: { padding: 3, borderRadius: 16, borderWidth: 2, borderColor: 'transparent' },
   dot: { width: 20, height: 20, borderRadius: 10 },
-  space: { flex: 1 },
 });

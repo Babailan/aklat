@@ -211,7 +211,7 @@ sequenceDiagram
 - **Lifecycle:** save position on each page turn (debounced ~1 s) and immediately on `AppState` → `background`.
 - **Bottom sheets** (`@gorhom/bottom-sheet`) for TOC, font/theme, bookmarks and highlights.
 
-- **Selected text:** Android's own menu is turned off (`menuItems={[]}`) and Aklat shows its bar with colors, note, copy and remove.
+- **Selected text:** Android's own menu is turned off (`menuItems={[]}`) and Aklat shows its bar: define, note, copy, remove and the highlight colors.
 
 ### 4.7 Location model
 
@@ -226,9 +226,11 @@ Highlights store a CFI that covers the text plus the text itself, so they stay c
 
 The app owns the marks and sends the whole list to the reader page, which draws them and says which bookmarks are on the page being shown.
 
-**Highlights are for text books only.** A PDF page is a picture, so selecting its text needs an invisible layer of text on top; that is left for later. Bookmarks work in every format.
+**Highlights work wherever text can be selected:** text books, and PDFs with real text. A PDF page is drawn as a picture, so invisible text lies on top of it. A highlight there is saved as `page:12:0.5:340-352`: the page, the height on it, and the part of its text. Scanned pages and comics have bookmarks only.
 
 **Search** (`reader-web/search.js`) goes through the book part by part and sends results as it finds them, 500 at most. It ignores capitals, accents, line breaks and curly quotes. For PDFs it uses the text inside the file, so scanned pages can't be searched.
+
+**Dictionary:** English, offline. `tools/make-dictionary.mjs` turns WordNet 3.1 (npm `wordnet-db`) and our own list of small words (`tools/small-words.mjs`) into `assets/dictionary/english.db`, a 17 MB SQLite file made on `npm install` and not kept in Git. The first lookup copies it to the phone. `src/services/wordForms.ts` leads "went" to go and "children" to child. Works wherever text can be selected. Text that is not in it can be searched on the web in the phone's browser; the text leaves the phone only when the reader taps that.
 
 ### 4.8 Google sign-in and Drive sync
 
@@ -315,9 +317,9 @@ aklat/
   src/
     app/                     Screens: _layout, index (Library), reader/[id]; +native-intent (files from other apps)
     ui/                      Theme, sheets, slider, book cover
-    services/                importer, ImportProvider, incoming, useLibrary, useAnnotations, usePositionSaver, useReaderSettings
+    services/                importer, ImportProvider, incoming, useLibrary, dictionary, wordForms, useAnnotations, usePositionSaver, useReaderSettings
     formats/                 detect.ts, epub.ts, source.ts
-    data/                    schema.ts, repository.ts, position.ts, status.ts, db.ts, files.ts
+    data/                    schema.ts, repository.ts, position.ts, status.ts, db.ts, dictionary.ts, files.ts
     engines/                 bridge.ts, ReaderFrame.tsx, BookInspector.tsx, answer.ts, generated/ (built reader pages)
   reader-web/                main.js (foliate-js), pages.js, viewer.js, pdf.js, comic.js, search.js, bridge.js, build.mjs
   tests/
@@ -343,11 +345,11 @@ Files ending in `.web.ts(x)` only serve the browser preview used in development.
 1. **M1 — EPUB reader core (runs in Expo Go) — built, tested on the Android emulator:** Expo project, reader-web bundle with foliate-js, document picker import of EPUB, library grid with covers, reader with page turns, TOC, saved progress, themes and font size.
 2. **M2 — Open with / Share** on Android and iOS — built. Tested on the Android emulator with a standalone build; the iOS side is configured but untested.
 3. **M3 — More formats — built:** PDF, MOBI/AZW3, FB2 (also zipped) and CBZ. Tested on the Android emulator. AZW3 and iOS are untested.
-4. **M4 — Annotations — built:** bookmarks in every format, highlights and notes in text books, search in text books and PDFs. Tested on the Android emulator; iOS is untested. Highlights in PDFs come later.
+4. **M4 — Annotations — built:** bookmarks in every format, highlights and notes in text books, search in text books and PDFs. Tested on the Android emulator; iOS is untested. PDFs with real text got selection, highlights and notes after it: `reader-web/pdf-text.js` lays invisible text from PDF.js over each page. Scans have no text to select. An offline English dictionary was added after it.
 5. **M5 — Library polish:** sort/filter/search, collections, delete, storage view.
 6. **M6 — Google sign-in + Drive sync:** sign-in, book backup to Drive, progress/annotation sync, cloud-only books, Settings sync section.
 7. **M7 — Release:** Google OAuth consent screen + verification, EAS Build for Play Store and App Store, icons, splash screen.
-8. **Later:** text-to-speech, dictionary lookup, OPDS catalogs.
+8. **Later:** text-to-speech, dictionaries in other languages, OPDS catalogs.
 
 Design: Figma prototype "Ebook Reader — Mobile Prototype" (dark, shadcn style) covers all screens above, including onboarding with Google sign-in and the Settings sync section.
 

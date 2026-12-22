@@ -43,3 +43,6 @@ yarn-error.*
 # built by reader-web/build.mjs
 src/engines/generated/
 tests/out/
+
+# built by tools/make-dictionary.mjs
+/assets/dictionary/

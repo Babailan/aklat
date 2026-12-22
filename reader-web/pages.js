@@ -45,6 +45,10 @@ listen({
                 bookmark: `page:${index}`, text: null,
             })
             reportBookmarks()
+        }, selection => {
+            if (!selection) return send({ type: 'selected', selection: null })
+            const { index, ...rest } = selection
+            send({ type: 'selected', selection: { ...rest, chapter: chapterAt(index) } })
         })
         toc = typeof book.toc === 'function' ? await book.toc() : book.toc
         send({ type: 'opened', toc, rtl: book.rtl })
@@ -62,8 +66,10 @@ listen({
     setStyle: ({ style }) => applyStyle(style),
     setMarks(marks) {
         bookmarks = marks.bookmarks
+        viewer?.setHighlights(marks.highlights)
         reportBookmarks()
     },
+    deselect: () => viewer?.deselect(),
     search: ({ id, query }) => search.start(id, source.count, async index => {
         const { hasText, found } = await source.find?.(index, query) ?? { hasText: false, found: [] }
         return { hasText, found: found.map(({ shown, boxes }) => ({

@@ -16,6 +16,8 @@ import { readEpub, resolvePath } from '../src/formats/epub';
 import { ImportError } from '../src/formats/errors';
 import { sourceOf } from '../src/formats/source';
 import { importBooks, type ImportFiles, type Inspect } from '../src/services/importer';
+import { canDefine, lookUp } from '../src/services/dictionary';
+import { webSearchUrl } from '../src/services/webSearch';
 import { deliver, fileFromLink, isShareLink, onIncoming } from '../src/services/incoming';
 import { addWelcomeBook } from '../src/services/welcome';
 import { makeComic, makeFb2, makeMobi, makePdf } from './book-fixtures';
@@ -347,8 +349,8 @@ test('annotations are kept per book in reading order', async () => {
 });
 
 test('positions in fixed pages sort by page, then by height', () => {
-  const places = ['page:12', 'page:2:0.5', 'page:2', 'page:12:0.25'];
-  assert.deepEqual(places.sort(comparePositions), ['page:2', 'page:2:0.5', 'page:12', 'page:12:0.25']);
+  const places = ['page:12', 'page:2:0.5', 'page:2', 'page:12:0.25', 'page:2:0.25:90-95'];
+  assert.deepEqual(places.sort(comparePositions), ['page:2', 'page:2:0.25:90-95', 'page:2:0.5', 'page:12', 'page:12:0.25']);
 });
 
 test('book search ignores case, accents, line breaks and curly quotes', () => {
@@ -359,4 +361,37 @@ test('book search ignores case, accents, line breaks and curly quotes', () => {
   assert.deepEqual(found('Cafe\u0301 x', 'cafe'), ['Cafe\u0301']);
   assert.deepEqual(found('Гавань и гавань', 'ГАВАНЬ'), ['Гавань', 'гавань']);
   assert.deepEqual(found('anything', '  '), []);
+});
+
+test('the dictionary finds words, their other forms and phrases', async () => {
+  const sqlite = new DatabaseSync(new URL('../assets/dictionary/english.db', import.meta.url), { readOnly: true });
+  const query = async (sql: string, params: string[]) => sqlite.prepare(sql).all(...params) as any[];
+  const words = async (text: string) => (await lookUp(query, text)).map(({ word }) => word);
+
+  assert.deepEqual(await words('cloak'), ['cloak']);
+  assert.deepEqual(await words('“Children,”'), ['child']);
+  assert.deepEqual(await words('went'), ['go']);
+  assert.deepEqual(await words('stopped'), ['stop', 'stopped']);
+  assert.deepEqual(await words('prince’s'), ['prince']);
+  assert.deepEqual(await words('Paris'), ['Paris']);
+  assert.deepEqual(await words('ice cream'), ['ice cream']);
+  assert.deepEqual(await words('although'), ['although']);
+  assert.deepEqual(await words('his'), ['his']);
+  assert.equal((await words('tired'))[0], 'tired');
+  assert.equal((await words('evening'))[0], 'evening');
+  assert.deepEqual(await words('zzxq'), []);
+  // As a verb form, "left" only brings the verb.
+  const leave = (await lookUp(query, 'left')).find(({ word }) => word === 'leave');
+  assert.deepEqual(leave?.groups.map(({ kind }) => kind), ['verb']);
+  const [the] = await lookUp(query, 'as');
+  assert.equal(the.groups[0].kind, 'conjunction');
+
+  assert.ok(canDefine('ice cream') && canDefine('don’t'));
+  assert.ok(!canDefine('a whole line of text') && !canDefine('гавань') && !canDefine('…'));
+});
+
+test('web searches carry the selected text', () => {
+  assert.equal(webSearchUrl(' salt &\n pepper '), 'https://www.google.com/search?q=salt%20%26%20pepper');
+  assert.equal(webSearchUrl('гавань'), `https://www.google.com/search?q=${encodeURIComponent('гавань')}`);
+  assert.doesNotThrow(() => webSearchUrl('😀'.repeat(300)));
 });

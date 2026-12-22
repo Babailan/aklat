@@ -1,18 +1,23 @@
 import { Bookmark, Trash2 } from 'lucide-react-native';
+import type { ReactNode } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Annotation } from '../data/repository';
-import { Sheet } from './Sheet';
+import { FullPage } from './FullPage';
 import { colors, highlightColors, type } from './theme';
 
 type Props = {
   visible: boolean;
-  /** Books with fixed pages have bookmarks only. */
-  fixedPages: boolean;
+  bookTitle: string;
+  /** Comics have bookmarks only. */
+  pictures: boolean;
   annotations: Annotation[];
   onSelect: (annotation: Annotation) => void;
   onRemove: (annotation: Annotation) => void;
   onClose: () => void;
+  /** Dialogs that open over this page. */
+  children?: ReactNode;
 };
 
 const pageOf = ({ position }: Annotation) => {
@@ -20,17 +25,18 @@ const pageOf = ({ position }: Annotation) => {
   return page ? `Page ${Number(page) + 1}` : null;
 };
 
-export function NotesSheet({ visible, fixedPages, annotations, onSelect, onRemove, onClose }: Props) {
+export function NotesScreen({ visible, bookTitle, pictures, annotations, onSelect, onRemove, onClose, children }: Props) {
+  const insets = useSafeAreaInsets();
   return (
-    <Sheet visible={visible} title={fixedPages ? 'Bookmarks' : 'Bookmarks and highlights'} onClose={onClose}>
+    <FullPage visible={visible} title={pictures ? 'Bookmarks' : 'Bookmarks and highlights'} subtitle={bookTitle} onClose={onClose}>
       <FlatList
-        style={styles.list}
+        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 24 }}
         data={annotations}
         keyExtractor={({ id }) => id}
         ListEmptyComponent={
-          <Text style={[type.body, { color: colors.textMuted }]}>
+          <Text style={[type.body, styles.empty]}>
             Tap the bookmark at the top of a page to save it.
-            {fixedPages ? '' : ' To highlight text or add a note, hold your finger on a word.'}
+            {pictures ? '' : ' To highlight text or add a note, hold your finger on a word.'}
           </Text>
         }
         renderItem={({ item }) => {
@@ -60,12 +66,13 @@ export function NotesSheet({ visible, fixedPages, annotations, onSelect, onRemov
           );
         }}
       />
-    </Sheet>
+      {children}
+    </FullPage>
   );
 }
 
 const styles = StyleSheet.create({
-  list: { flexGrow: 0 },
+  empty: { paddingTop: 20, color: colors.textMuted },
   row: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: colors.border },
   item: { flex: 1, flexDirection: 'row', gap: 12, paddingVertical: 12 },
   mark: { marginTop: 2 },

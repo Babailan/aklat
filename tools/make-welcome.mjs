@@ -22,6 +22,7 @@ const chapters = [
     <p><strong>Contents</strong> lists the chapters, so you can jump straight to one. The slider moves you through the whole book.</p>
     <h2>Keep what matters</h2>
     <ul>
+      <li><strong>Look up a word:</strong> hold your finger on it, then tap <strong>Define</strong>. The English dictionary works offline.</li>
       <li><strong>Highlight:</strong> hold your finger on a word, then pick a color or write a note.</li>
       <li><strong>Bookmark:</strong> tap the middle of the page, then the bookmark at the top.</li>
       <li><strong>Search:</strong> tap the magnifying glass next to it.</li>

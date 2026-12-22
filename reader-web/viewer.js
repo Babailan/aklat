@@ -2,8 +2,10 @@
 //
 // A `source` provides { count, rtl, size(i), draw(i, width) }. `size` gives a page's
 // { width, height }; `draw` gives an element for it at that many device pixels.
-// `scalable` sources are drawn again after zooming, so they stay sharp.
+// `scalable` sources are drawn again after zooming, so they stay sharp. `text(i)`, if there
+// is one, gives the selectable text to lay over a page; see pdf-text.js.
 import { fail, send } from './bridge.js'
+import { steadySelection } from './pdf-text.js'
 
 const MAX_ZOOM = 6
 const MAX_PIXELS = 12e6
@@ -15,15 +17,17 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 const middle = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 
 const parsePlace = place => {
-    const [, page, offset] = /^page:(\d+)(?::([\d.]+))?$/.exec(place ?? '') ?? []
-    return { index: Number(page ?? 0), offset: Number(offset ?? 0) }
+    // Highlights also have the part of the page's text they cover: `page:12:0.5:340-352`.
+    const [, page, offset, start, end] = /^page:(\d+)(?::([\d.]+))?(?::(\d+)-(\d+))?$/.exec(place ?? '') ?? []
+    return { index: Number(page ?? 0), offset: Number(offset ?? 0), part: end ? [Number(start), Number(end)] : null }
 }
 
 export class Viewer {
     #source
     #onPlace
+    #onSelect
     #root = document.createElement('div')
-    #pages = new Map() // index → { el, shape, drawn, job }
+    #pages = new Map() // index → { el, shape, drawn, job, picture, text, life }
     #typical // shape of the first page, assumed for pages not seen yet
     #flow
     #current = 0
@@ -36,11 +40,15 @@ export class Viewer {
     #observer
     #touches = new Map()
     #gesture = null
+    #highlights = [] // { position, color, note, index, part }
+    #selected = false
+    #endsSelection = false // the current touch started while text was selected
     #marks = null // boxes around a search result: { index, boxes }
 
-    constructor(source, onPlace) {
+    constructor(source, onPlace, onSelect) {
         this.#source = source
         this.#onPlace = onPlace
+        this.#onSelect = onSelect
         this.#root.id = 'viewer'
         document.body.append(this.#root)
         this.#listen()
@@ -66,20 +74,22 @@ export class Viewer {
     get rtl() { return this.#source.rtl }
 
     goToPlace(place) {
-        const { index, offset } = parsePlace(place)
+        const { index, offset, part } = parsePlace(place)
         this.goTo(index)
-        this.#scrollDown(index, offset)
+        this.#scrollDown(index, part ? this.#above(index, offset) : offset)
     }
 
     /** Goes to a page and draws boxes on it, given as fractions of the page. */
     show(index, boxes) {
         this.goTo(index)
         this.#marks = { index, boxes }
-        const page = this.#pages.get(index)
-        if (page.drawn) this.#fill(page, page.el.firstChild)
-        // Leaves some of the text above it in view.
-        const above = innerHeight * 0.3 / page.el.offsetHeight
-        this.#scrollDown(index, Math.max(0, (boxes[0]?.top ?? 0) - above))
+        this.#showMarks(this.#pages.get(index))
+        this.#scrollDown(index, this.#above(index, boxes[0]?.top ?? 0))
+    }
+
+    /** Leaves some of the text above a place in view. */
+    #above(index, offset) {
+        return Math.max(0, offset - innerHeight * 0.3 / this.#pages.get(index).el.offsetHeight)
     }
 
     #scrollDown(index, offset) {
@@ -94,21 +104,99 @@ export class Viewer {
         page?.el.querySelector('.marks')?.remove()
     }
 
-    /** Puts the drawn page in place, with any boxes on top. */
+    /** Puts the drawn page in place, under everything that lies on it. */
     #fill(page, picture) {
-        page.el.replaceChildren(picture)
-        if (this.#marks?.index !== page.index) return
-        const marks = document.createElement('div')
-        marks.className = 'marks'
-        marks.append(...this.#marks.boxes.map(box => {
+        if (page.picture) page.picture.replaceWith(picture)
+        else page.el.replaceChildren(picture)
+        page.picture?.release?.()
+        page.picture = picture
+        this.#showMarks(page)
+    }
+
+    #cover(page, className, boxes) {
+        const cover = document.createElement('div')
+        cover.className = className
+        cover.append(...boxes.map(box => {
             const el = document.createElement('div')
             for (const [side, part] of Object.entries(box)) el.style[side] = `${part * 100}%`
             return el
         }))
-        page.el.append(marks)
+        page.el.insertBefore(cover, page.text?.el ?? null)
+        return cover
+    }
+
+    #showMarks(page) {
+        page.el.querySelector('.marks')?.remove()
+        if (page.picture && this.#marks?.index === page.index) this.#cover(page, 'marks', this.#marks.boxes)
+    }
+
+    // Text that can be selected, and highlights
+
+    async #addText(page) {
+        if (!this.#source.text || page.life != null) return
+        const life = page.life = {}
+        try {
+            const text = await this.#source.text(page.index)
+            if (!text || page.life !== life) return
+            page.text = text
+            this.#fitText(page)
+            page.el.append(text.el)
+            this.#showHighlights(page)
+        } catch (e) {
+            console.warn(e) // The page can still be read.
+        }
+    }
+
+    #fitText({ el, shape, text }) {
+        text?.el.style.setProperty('--total-scale-factor', el.offsetWidth / shape.width)
+    }
+
+    setHighlights(highlights) {
+        this.#highlights = highlights.map(highlight => ({ ...highlight, ...parsePlace(highlight.position) }))
+        this.#pages.forEach(page => this.#showHighlights(page))
+    }
+
+    #showHighlights(page) {
+        page.el.querySelectorAll('.highlight').forEach(el => el.remove())
+        page.highlighted = []
+        if (!page.text) return
+        const area = page.el.getBoundingClientRect()
+        for (const { position, color, note, index, part } of this.#highlights) {
+            if (index !== page.index || !part) continue
+            const boxes = page.text.boxesOf(...part).map(({ left, top, width, height }) => ({
+                left: (left - area.left) / area.width, top: (top - area.top) / area.height,
+                width: width / area.width, height: height / area.height,
+            }))
+            page.highlighted.push({ position, boxes })
+            this.#cover(page, `highlight${note ? ' noted' : ''}`, boxes).style.setProperty('--color', color)
+        }
+    }
+
+    deselect() { getSelection()?.removeAllRanges() }
+
+    #isSelecting() {
+        const selection = getSelection()
+        return !!selection && !selection.isCollapsed && this.#root.contains(selection.anchorNode)
+    }
+
+    #reportSelection() {
+        const range = this.#isSelecting() ? getSelection().getRangeAt(0) : null
+        const start = range?.startContainer
+        const page = (start?.nodeType === Node.TEXT_NODE ? start.parentElement : start)?.closest('.page')?.page
+        // In scroll mode it can reach into the next page; what's kept is the part on the first.
+        const part = page?.text?.partOf(range)
+        if (!part && !this.#selected) return
+        this.#selected = !!part
+        this.#onSelect(part ? {
+            index: page.index,
+            text: part.text,
+            position: `page:${page.index}:${part.top.toFixed(3)}:${part.start}-${part.end}`,
+            y: clamp(range.getBoundingClientRect().bottom / innerHeight, 0, 1),
+        } : null)
     }
 
     goTo(index, animate = false) {
+        this.deselect()
         this.#clearMarks()
         index = clamp(index, 0, this.#source.count - 1)
         const step = index - this.#current
@@ -159,6 +247,7 @@ export class Viewer {
     #add(index) {
         const page = { el: document.createElement('div'), shape: this.#typical, drawn: 0, job: 0 }
         page.el.className = 'page'
+        page.highlighted = []
         page.index = index
         page.el.page = page
         this.#pages.set(index, page)
@@ -168,7 +257,9 @@ export class Viewer {
     #release(page) {
         page.job++
         page.drawn = 0
-        page.el.firstChild?.release?.()
+        page.picture?.release?.()
+        page.picture = page.text = page.life = null
+        page.highlighted = []
         page.el.replaceChildren()
     }
 
@@ -185,12 +276,13 @@ export class Viewer {
             if (page.drawn && (!this.#source.scalable || Math.abs(target - page.drawn) < target * 0.1)) return
             const picture = await this.#source.draw(page.index, target, () => job === page.job)
             if (job !== page.job) return picture?.release?.()
-            page.el.firstChild?.release?.()
             this.#fill(page, picture)
             page.drawn = target
+            this.#addText(page)
         } catch (e) {
             if (job !== page.job) return
             console.error(e)
+            this.#release(page)
             page.el.textContent = 'This page can’t be shown.'
         }
     }
@@ -202,7 +294,7 @@ export class Viewer {
         const { style } = page.el
         if (this.#flow === 'scrolled') {
             style.aspectRatio = `${width} / ${height}`
-            return
+            return this.#fitText(page)
         }
         const room = { width: innerWidth, height: innerHeight - FOOTER }
         const scale = Math.min(room.width / width, room.height / height)
@@ -210,6 +302,7 @@ export class Viewer {
         style.height = `${height * scale}px`
         style.left = `${(room.width - width * scale) / 2}px`
         style.top = `${(room.height - height * scale) / 2}px`
+        this.#fitText(page)
     }
 
     #showAround(animate) {
@@ -328,6 +421,7 @@ export class Viewer {
         const before = el.getBoundingClientRect()
         this.#zoom = clamp(zoom, 1, MAX_ZOOM)
         this.#root.firstChild.style.width = `${this.#zoom * 100}%`
+        this.#pages.forEach(page => page.text && this.#fitText(page))
         const after = el.getBoundingClientRect()
         this.#root.scrollLeft += after.left + (at.x - before.left) / before.width * after.width - at.x
         this.#root.scrollTop += after.top + (at.y - before.top) / before.height * after.height - at.y
@@ -339,6 +433,15 @@ export class Viewer {
         const root = this.#root
         root.addEventListener('scroll', () => this.#onScroll(), { passive: true })
         root.addEventListener('click', e => this.#onTap(e))
+        root.addEventListener('pointerdown', () => { this.#endsSelection = this.#isSelecting() }, true)
+        let timer
+        document.addEventListener('selectionchange', () => {
+            const selecting = this.#isSelecting()
+            steadySelection(selecting ? getSelection().getRangeAt(0) : null)
+            if (selecting) this.#dropGesture() // The finger is choosing words now, not turning pages.
+            clearTimeout(timer)
+            timer = setTimeout(() => this.#reportSelection(), 200)
+        })
         root.addEventListener('pointerdown', e => this.#onDown(e))
         root.addEventListener('pointermove', e => this.#onMove(e))
         for (const type of ['pointerup', 'pointercancel'])
@@ -367,6 +470,13 @@ export class Viewer {
             this.#flow = null
             this.setFlow(flow)
         })
+    }
+
+    #dropGesture() {
+        if (!this.#gesture) return
+        this.#gesture = null
+        this.#touches.clear()
+        this.#pages.forEach(page => this.#place(page, 0, true))
     }
 
     #onDown(e) {
@@ -440,6 +550,7 @@ export class Viewer {
 
     async #onTap(e) {
         if (this.justMoved && e.timeStamp - this.justMoved < 50) return
+        if (this.#endsSelection) return this.deselect()
         const at = { x: e.clientX, y: e.clientY }
         const tap = () => send({ type: 'tap', x: at.x / innerWidth, y: at.y / innerHeight })
         if (this.#tapTimer) {
@@ -451,10 +562,18 @@ export class Viewer {
         if (el) {
             const { page } = el
             const box = el.getBoundingClientRect()
-            const link = await this.#source.linkAt?.(page.index, (at.x - box.left) / box.width, (at.y - box.top) / box.height)
+            const [x, y] = [(at.x - box.left) / box.width, (at.y - box.top) / box.height]
+            const link = await this.#source.linkAt?.(page.index, x, y)
                 .catch(fail)
             if (link?.url) return send({ type: 'externalLink', href: link.url })
             if (link) return this.goTo(link.index)
+            const touched = page.highlighted.findLast(({ boxes }) => boxes.some(({ left, top, width, height }) =>
+                x >= left && x <= left + width && y >= top && y <= top + height))
+            if (touched) {
+                const { top, height } = touched.boxes.at(-1)
+                const bottom = (box.top + (top + height) * box.height) / innerHeight
+                return send({ type: 'highlightTapped', position: touched.position, y: clamp(bottom, 0, 1) })
+            }
         }
         // The edges turn pages, which shouldn't wait to see whether a second tap follows.
         const side = at.x / innerWidth < 0.28 || at.x / innerWidth > 0.72

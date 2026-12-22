@@ -41,6 +41,7 @@ export type ReaderCommand =
 export type PageHighlight = { position: string; color: string; note: boolean };
 
 export type Selection = {
+  /** An EPUB CFI, or `page:12:0.5:340-352` in PDFs: page, height, and the part of the page's text. */
   position: string;
   text: string;
   chapter: number | null;

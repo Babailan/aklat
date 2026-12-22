@@ -7,6 +7,7 @@ A mobile app for reading your own ebooks, built with React Native and Expo. See 
 - **Library:** covers, progress and filters. A new library starts with a short sample book.
 - **Reader:** page or scroll layout, contents, themes, fonts, text size, and zoom for PDFs and comics. Your place is saved in every book.
 - **Marks and search:** bookmarks in every format, highlights and notes in EPUB, MOBI, AZW3 and FB2, and search inside a book.
+- **Dictionary:** hold a word and tap Define, also in PDFs that are not scans. English, works offline. Anything it does not have can be searched in your browser.
 - **From other apps:** open or share a book into Aklat. Expo Go can't receive files, so this needs a standalone build.
 
 ## Run it
@@ -41,7 +42,7 @@ npx tsx tests/make-sample.ts   # writes sample books to tests/out
 | `src/engines` | The reader frame and its messages |
 | `reader-web` | The two pages inside the reader: text books (foliate-js), and PDFs and comics (PDF.js) |
 
-`tools/make-welcome.mjs` makes the sample book in `assets/books`.
+`tools/make-welcome.mjs` makes the sample book in `assets/books`. `tools/make-dictionary.mjs` makes the dictionary on `npm install`; it needs Node 22.13 or newer.
 
 After changing `reader-web`, run `npm run build:reader`. It also runs on `npm install`.
 
@@ -77,3 +78,7 @@ $env:ANDROID_HOME = "$HOME\Android"; $env:NODE_ENV = "production"
 ```
 
 The app is `android\app\build\outputs\apk\release\app-release.apk`. It is signed with a test key, so it can be installed directly but not sent to the Play Store.
+
+## Credits
+
+- The dictionary is made from **WordNet 3.1**, Copyright 2011 by Princeton University. [License](https://wordnet.princeton.edu/license-and-commercial-use). The license text is also inside the dictionary file.

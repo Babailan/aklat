@@ -100,6 +100,24 @@ const pagesHtml = page(pages, {
 .page > * { display: block; width: 100%; height: 100%; -webkit-user-drag: none; }
 .page > .marks { position: absolute; inset: 0; }
 .marks > div { position: absolute; box-sizing: border-box; background: rgba(250, 204, 21, 0.4); border-radius: 2px; }
+.highlight { position: absolute; inset: 0; opacity: 0.45; }
+.highlight > div { position: absolute; box-sizing: border-box; background: var(--color); }
+.highlight.noted > div { border-bottom: 2px solid #000; }
+/* From PDF.js's own viewer. */
+.page > .text { position: absolute; inset: 0 auto auto 0; overflow: clip; line-height: 1; text-align: initial;
+    transform-origin: 0 0; text-size-adjust: none; -webkit-text-size-adjust: none;
+    --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); }
+.text[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.text[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.text[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.text > :is(span, br) { position: absolute; z-index: 1; color: transparent; white-space: pre; transform-origin: 0 0;
+    user-select: text; -webkit-user-select: text; }
+.text > span { font-size: calc(var(--text-scale-factor) * var(--font-height, 0px));
+    transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size))); }
+.text ::selection { background: rgba(37, 99, 235, 0.35); }
+.text br::selection { background: transparent; }
+.text > .end { position: absolute; inset: 100% 0 0; }
+.text.selecting > .end { top: 0; }
 .paginated .page { position: absolute; will-change: transform; }
 .scrolled .page { position: relative; }
 .scrolled .page + .page { margin-top: 8px; }`,

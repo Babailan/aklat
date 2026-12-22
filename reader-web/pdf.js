@@ -3,6 +3,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.min.mjs'
 import workerSource from 'pdf-worker'
 
 import { loadResource } from './bridge.js'
+import { layText, piecesOf } from './pdf-text.js'
 import { findAll } from './search.js'
 
 const RANGE = 256 * 1024
@@ -78,12 +79,7 @@ export const openPdf = async file => {
 
     const find = async (i, query) => {
         const page = await pdf.getPage(i + 1)
-        const pieces = []
-        let all = ''
-        for (const item of (await page.getTextContent()).items) {
-            if (item.str) pieces.push({ item, start: all.length, end: all.length + item.str.length })
-            all += item.str + (item.hasEOL ? '\n' : '')
-        }
+        const { all, pieces } = piecesOf(await page.getTextContent())
         const at = placer(page)
         return {
             hasText: /\S/.test(all),
@@ -95,6 +91,16 @@ export const openPdf = async file => {
                 }),
             })),
         }
+    }
+
+    const textOf = async i => {
+        const page = await pdf.getPage(i + 1)
+        const at = placer(page)
+        return layText(await page.getTextContent(), page.getViewport({ scale: 1 }), (pieces, offset) => {
+            const { item, start } = pieces.findLast(piece => piece.start <= offset && piece.end > piece.start)
+            const along = Math.min(1, (offset - start) / item.str.length)
+            return Math.min(1, Math.max(0, boxOf(item, along, along, at).top))
+        })
     }
 
     const render = async (i, width, wanted = () => true) => {
@@ -127,6 +133,7 @@ export const openPdf = async file => {
         },
         draw: render,
         find,
+        text: textOf,
         async linkAt(i, x, y) {
             if (!links.has(i)) links.set(i, (async () => {
                 const page = await pdf.getPage(i + 1)
