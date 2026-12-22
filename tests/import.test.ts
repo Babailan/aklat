@@ -1,0 +1,254 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+
+import { unzipSync, zipSync } from 'fflate';
+import { drizzle } from 'drizzle-orm/sqlite-proxy';
+
+import { createRepository } from '../src/data/repository';
+import { migrations } from '../src/data/schema';
+import { detectFormat, isProtectedMobi } from '../src/formats/detect';
+import { readEpub, resolvePath } from '../src/formats/epub';
+import { ImportError } from '../src/formats/errors';
+import { sourceOf } from '../src/formats/source';
+import { importBooks, type ImportFiles, type Inspect } from '../src/services/importer';
+import { deliver, fileFromLink, isShareLink, onIncoming } from '../src/services/incoming';
+import { makeComic, makeFb2, makeMobi, makePdf } from './book-fixtures';
+import { makeEpub } from './fixtures';
+
+const detect = (bytes: Uint8Array) => detectFormat(sourceOf(bytes));
+const neverInspect: Inspect = async (_, format) => assert.fail(`${format} was sent to the reader page`);
+
+function setup() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  migrations.forEach((migration) => sqlite.exec(migration));
+  const db = drizzle(async (query, params, method) => {
+    const statement = sqlite.prepare(query);
+    statement.setReturnArrays(true);
+    if (method === 'run') {
+      statement.run(...params);
+      return { rows: [] };
+    }
+    return { rows: statement.all(...params) as unknown as any[] };
+  });
+  const repository = createRepository(db);
+
+  const disk = new Map<string, Uint8Array>();
+  const picked = new Map<string, Uint8Array>();
+  const staged = new Set<string>();
+  const save = (folder: string) => async (name: string, bytes: Uint8Array) => {
+    disk.set(`${folder}/${name}`, bytes);
+    return `${folder}/${name}`;
+  };
+  const files: ImportFiles = {
+    async stage({ uri }) {
+      const bytes = picked.get(uri)!;
+      staged.add(uri);
+      return {
+        ...sourceOf(bytes),
+        md5: createHash('md5').update(bytes).digest('hex'),
+        keep: (name) => save('books')(name, bytes),
+        discard: () => void staged.delete(uri),
+      };
+    },
+    discardPicked: ({ uri }) => void picked.delete(uri),
+    saveCover: save('covers'),
+    removeFile: (path) => void disk.delete(path),
+  };
+  const pick = (name: string, bytes: Uint8Array) => {
+    const uri = `cache/${picked.size}-${name}`;
+    picked.set(uri, bytes);
+    return { uri, name, lastModified: 0 };
+  };
+  return { repository, disk, picked, staged, files, pick };
+}
+
+test('reads EPUB 3 and EPUB 2 metadata and covers', () => {
+  for (const epub2 of [false, true]) {
+    const book = readEpub(makeEpub({ epub2 }), 'fallback');
+    assert.equal(book.title, 'Harbour & Sea');
+    assert.equal(book.author, 'Ada Finch, Bo Reed');
+    assert.equal(book.language, 'en');
+    assert.equal(book.cover?.extension, 'png');
+    assert.equal(book.cover?.bytes[1], 0x50);
+  }
+});
+
+test('keeps numeric titles as text and falls back to the file name', () => {
+  assert.equal(readEpub(makeEpub({ title: '1984' }), 'x').title, '1984');
+  assert.equal(readEpub(makeEpub({ title: '' }), 'my file').title, 'my file');
+});
+
+test('resolves manifest paths', () => {
+  assert.equal(resolvePath('OEBPS/content.opf', '../img/a%20b.png'), 'img/a b.png');
+  assert.equal(resolvePath('content.opf', './c.xhtml#top'), 'c.xhtml');
+});
+
+test('rejects DRM but allows obfuscated fonts', () => {
+  const encryption = (algorithm: string) => ({
+    'META-INF/encryption.xml': `<encryption xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData>
+      <enc:EncryptionMethod Algorithm="${algorithm}"/></enc:EncryptedData></encryption>`,
+  });
+  const aes = makeEpub({ extra: encryption('http://www.w3.org/2001/04/xmlenc#aes128-cbc') });
+  assert.throws(() => readEpub(aes, ''), /DRM/);
+  assert.throws(() => readEpub(makeEpub({ extra: { 'META-INF/rights.xml': '<r/>' } }), ''), /DRM/);
+  assert.doesNotThrow(() =>
+    readEpub(makeEpub({ extra: encryption('http://www.idpf.org/2008/embedding') }), ''));
+});
+
+test('detects every format by its contents', () => {
+  assert.equal(detect(makeEpub()), 'epub');
+  assert.equal(detect(makePdf()), 'pdf');
+  assert.equal(detect(makeMobi()), 'mobi');
+  assert.equal(detect(makeFb2()), 'fb2');
+  assert.equal(detect(makeFb2({ encoding: 'utf-8' })), 'fb2');
+  assert.equal(detect(zipSync({ 'book.fb2': makeFb2() })), 'fbz');
+  assert.equal(detect(makeComic([new Uint8Array(9), new Uint8Array(9)])), 'cbz');
+  assert.equal(detect(new TextEncoder().encode('Just some notes about %PDF files')), null);
+  assert.equal(detect(new Uint8Array(0)), null);
+});
+
+test('finds the zip directory without reading the pictures', () => {
+  const comic = makeComic(Array.from({ length: 40 }, () => new Uint8Array(100_000)));
+  let read = 0;
+  const format = detectFormat({
+    size: comic.length,
+    read(offset, length) {
+      const bytes = comic.subarray(offset, offset + length);
+      read += bytes.length;
+      return bytes;
+    },
+  });
+  assert.equal(format, 'cbz');
+  assert.ok(read < 100_000, `read ${read} bytes`);
+});
+
+test('recognises protected Kindle books', () => {
+  assert.equal(isProtectedMobi(sourceOf(makeMobi())), false);
+  assert.equal(isProtectedMobi(sourceOf(makeMobi({ encrypted: true }))), true);
+});
+
+test('imports formats that the reader page has to inspect', async () => {
+  const { repository, disk, staged, files, pick } = setup();
+  const inspected: string[] = [];
+  const inspect: Inspect = async (source, format) => {
+    inspected.push(format);
+    assert.ok(source.read(0, 4).length === 4);
+    if (format === 'pdf') return { title: null, author: null, language: null, cover: null };
+    if (format === 'cbz') throw new ImportError('needs a password');
+    return { title: 'Tides', author: 'Ada', language: 'en', cover: { bytes: new Uint8Array(3), extension: 'jpg' } };
+  };
+  const report = await importBooks(
+    [pick('charts.v2.pdf', makePdf()), pick('t.mobi', makeMobi()), pick('locked.azw3', makeMobi({ encrypted: true })),
+      pick('c.cbz', makeComic([new Uint8Array(9)])), pick('notes.txt', new Uint8Array(50))],
+    repository, files, inspect,
+  );
+  assert.equal(report.added, 2);
+  assert.deepEqual(inspected, ['pdf', 'mobi', 'cbz']);
+  assert.deepEqual(report.failed.map((f) => f.name), ['locked.azw3', 'c.cbz', 'notes.txt']);
+  assert.match(report.failed[0].reason, /DRM/);
+  const books = await repository.listBooks();
+  assert.deepEqual(books.map((b) => [b.title, b.format]).sort(), [['Tides', 'mobi'], ['charts.v2', 'pdf']]);
+  assert.equal(disk.size, 3); // two books, one cover
+  assert.equal(staged.size, 0);
+});
+
+test('imports a batch, skipping duplicates and reporting bad files', async () => {
+  const { repository, disk, picked, files, pick } = setup();
+  const book = makeEpub();
+  const seen: number[] = [];
+  const report = await importBooks(
+    [
+      pick('a.epub', book),
+      pick('broken.epub', book.slice(0, 200)),
+      pick('copy of a.epub', book),
+      pick('b.epub', makeEpub({ title: 'Second' })),
+      pick('notes.txt', new TextEncoder().encode('Some notes')),
+    ],
+    repository, files, neverInspect, (n) => seen.push(n),
+  );
+  assert.equal(report.added, 2);
+  assert.equal(report.duplicates, 1);
+  assert.deepEqual(report.failed.map((f) => f.name), ['broken.epub', 'notes.txt']);
+  assert.match(report.failed[0].reason, /damaged/);
+  assert.deepEqual(seen, [1, 2, 3, 4, 5]);
+  assert.equal(disk.size, 4); // two books, two covers
+  assert.equal(picked.size, 0);
+});
+
+test('removes saved files when the database write fails', async () => {
+  const { repository, disk, files, pick } = setup();
+  const broken = { ...repository, addBook: async () => { throw new Error('disk full'); } };
+  const report = await importBooks([pick('a.epub', makeEpub())], broken, files, neverInspect);
+  assert.equal(report.failed.length, 1);
+  assert.equal(disk.size, 0);
+});
+
+test('saves positions, orders by recent use and cascades deletes', async () => {
+  const { repository, files, pick } = setup();
+  await importBooks([pick('a', makeEpub()), pick('b', makeEpub({ title: 'Second' }))], repository, files, neverInspect);
+  const first = (await repository.listBooks()).find((b) => b.title === 'Harbour & Sea')!;
+  let notified = 0;
+  const stop = repository.subscribe(() => notified++);
+  await repository.markOpened(first.id, Date.now() + 1000);
+  await repository.savePosition(first.id, { cfi: 'epubcfi(/6/2)', fraction: 0.1, chapter: 'Chapter 1' });
+  await repository.savePosition(first.id, { cfi: 'epubcfi(/6/4)', fraction: 0.5, chapter: 'Chapter 2' });
+  stop();
+  assert.equal(notified, 3);
+  const [top] = await repository.listBooks();
+  assert.equal(top.id, first.id);
+  assert.equal(top.fraction, 0.5);
+  assert.equal(top.cfi, 'epubcfi(/6/4)');
+  await repository.deleteBook(first.id);
+  assert.equal(await repository.getBook(first.id), null);
+  assert.equal((await repository.listBooks()).length, 1);
+});
+
+test('stores preferences', async () => {
+  const { repository } = setup();
+  assert.equal(await repository.getPreference('reader'), null);
+  await repository.setPreference('reader', { fontSize: 18 });
+  await repository.setPreference('reader', { fontSize: 20 });
+  assert.deepEqual(await repository.getPreference('reader'), { fontSize: 20 });
+});
+
+test('recognises a nameless EPUB by its contents, but not other zips', async () => {
+  const entries = unzipSync(makeEpub());
+  delete entries.mimetype;
+  assert.equal(detect(zipSync(entries)), 'epub');
+  assert.equal(detect(zipSync({ 'a.txt': new Uint8Array(3) })), null);
+});
+
+test('reports the ids of new and existing books', async () => {
+  const { repository, files, pick } = setup();
+  const first = await importBooks([pick('a.epub', makeEpub())], repository, files, neverInspect);
+  const again = await importBooks([pick('b.epub', makeEpub())], repository, files, neverInspect);
+  assert.equal(first.added, 1);
+  assert.equal(again.duplicates, 1);
+  assert.equal(first.bookIds.length, 1);
+  assert.deepEqual(again.bookIds, first.bookIds);
+});
+
+test('reads links from other apps', () => {
+  assert.equal(fileFromLink('content://downloads/my%20books%2FThe%20Sea.epub?x=1')?.name, 'The Sea.epub');
+  assert.equal(fileFromLink('content://media/document%3A31')?.name, 'Untitled book');
+  assert.equal(fileFromLink('content://x/100%.epub')?.name, '100%.epub');
+  assert.equal(fileFromLink('aklat://reader/1'), null);
+  assert.equal(isShareLink('aklat://expo-sharing'), true);
+  assert.equal(isShareLink('aklat://expo-sharing-other'), false);
+});
+
+test('keeps books that arrive before the app is ready, in order', () => {
+  const seen: string[] = [];
+  const file = (name: string) => [{ uri: name, name }];
+  deliver(file('early'));
+  deliver([]);
+  const stop = onIncoming(([{ name }]) => seen.push(name));
+  deliver(file('later'));
+  stop();
+  deliver(file('while away'));
+  onIncoming(([{ name }]) => seen.push(name))();
+  assert.deepEqual(seen, ['early', 'later', 'while away']);
+});

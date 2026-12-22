@@ -1,0 +1,13 @@
+// Windows refuses paths over 260 characters, which Android's C++ builds exceed.
+// This moves the C++ output to a short folder and lets CMake shorten long names.
+allprojects { p ->
+  def shorten = {
+    def name = Integer.toHexString(p.path.hashCode() & 0xffff)
+    p.android.externalNativeBuild.cmake.buildStagingDirectory = new File(System.getProperty('user.home'), "bh/x/${name}")
+  }
+  p.plugins.withId('com.android.library', shorten)
+  p.plugins.withId('com.android.application') {
+    shorten()
+    p.android.defaultConfig.externalNativeBuild.cmake.arguments.add('-DCMAKE_OBJECT_PATH_MAX=245')
+  }
+}

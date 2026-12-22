@@ -1,0 +1,92 @@
+import { desc, eq, sql } from 'drizzle-orm';
+import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
+import type { SqliteRemoteResult } from 'drizzle-orm/sqlite-proxy';
+
+import { books, preferences, progress } from './schema';
+
+export type Database = BaseSQLiteDatabase<'async', SqliteRemoteResult>;
+export type NewBook = typeof books.$inferInsert;
+export type Position = { cfi: string; fraction: number; chapter: string | null };
+export type LibraryBook = typeof books.$inferSelect & {
+  cfi: string | null;
+  fraction: number | null;
+  chapter: string | null;
+};
+
+export function createRepository(db: Database) {
+  const listeners = new Set<() => void>();
+  const changed = () => listeners.forEach((listener) => listener());
+
+  const selectBooks = () =>
+    db
+      .select({
+        id: books.id,
+        title: books.title,
+        author: books.author,
+        language: books.language,
+        format: books.format,
+        fileSize: books.fileSize,
+        filePath: books.filePath,
+        coverPath: books.coverPath,
+        addedAt: books.addedAt,
+        lastOpenedAt: books.lastOpenedAt,
+        cfi: progress.cfi,
+        fraction: progress.fraction,
+        chapter: progress.chapter,
+      })
+      .from(books)
+      .leftJoin(progress, eq(progress.bookId, books.id));
+
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+
+    /** Most recently read or added first. */
+    listBooks: async (): Promise<LibraryBook[]> =>
+      selectBooks().orderBy(desc(sql`coalesce(${books.lastOpenedAt}, ${books.addedAt})`)),
+
+    getBook: async (id: string): Promise<LibraryBook | null> =>
+      (await selectBooks().where(eq(books.id, id)))[0] ?? null,
+
+    async addBook(book: NewBook) {
+      await db.insert(books).values(book);
+      changed();
+    },
+
+    async deleteBook(id: string) {
+      await db.delete(books).where(eq(books.id, id));
+      changed();
+    },
+
+    async markOpened(id: string, at = Date.now()) {
+      await db.update(books).set({ lastOpenedAt: at }).where(eq(books.id, id));
+      changed();
+    },
+
+    async savePosition(bookId: string, position: Position, at = Date.now()) {
+      const values = { ...position, updatedAt: at };
+      await db
+        .insert(progress)
+        .values({ bookId, ...values })
+        .onConflictDoUpdate({ target: progress.bookId, set: values });
+      changed();
+    },
+
+    async getPreference<T>(key: string): Promise<T | null> {
+      const [row] = await db.select().from(preferences).where(eq(preferences.key, key));
+      return row ? (JSON.parse(row.value) as T) : null;
+    },
+
+    async setPreference(key: string, value: unknown) {
+      const json = JSON.stringify(value);
+      await db
+        .insert(preferences)
+        .values({ key, value: json })
+        .onConflictDoUpdate({ target: preferences.key, set: { value: json } });
+    },
+  };
+}
+
+export type Repository = ReturnType<typeof createRepository>;

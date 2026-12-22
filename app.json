@@ -1,0 +1,349 @@
+{
+  "expo": {
+    "name": "Aklat",
+    "slug": "aklat",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.aklat.reader",
+      "infoPlist": {
+        "LSSupportsOpeningDocumentsInPlace": false,
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "EPUB book",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "org.idpf.epub-container"
+            ]
+          },
+          {
+            "CFBundleTypeName": "PDF document",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "com.adobe.pdf"
+            ]
+          },
+          {
+            "CFBundleTypeName": "Book or comic",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "com.aklat.mobi",
+              "com.aklat.fb2",
+              "com.aklat.cbz"
+            ]
+          }
+        ],
+        "UTImportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "com.aklat.mobi",
+            "UTTypeDescription": "Kindle book",
+            "UTTypeConformsTo": [
+              "public.data"
+            ],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": [
+                "mobi",
+                "azw",
+                "azw3"
+              ],
+              "public.mime-type": [
+                "application/x-mobipocket-ebook",
+                "application/vnd.amazon.ebook"
+              ]
+            }
+          },
+          {
+            "UTTypeIdentifier": "com.aklat.fb2",
+            "UTTypeDescription": "FictionBook",
+            "UTTypeConformsTo": [
+              "public.data"
+            ],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": [
+                "fb2",
+                "fbz"
+              ],
+              "public.mime-type": [
+                "application/x-fictionbook+xml"
+              ]
+            }
+          },
+          {
+            "UTTypeIdentifier": "com.aklat.cbz",
+            "UTTypeDescription": "Comic book archive",
+            "UTTypeConformsTo": [
+              "public.data"
+            ],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": [
+                "cbz"
+              ],
+              "public.mime-type": [
+                "application/vnd.comicbook+zip"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#09090B",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.aklat.reader",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": [
+            "DEFAULT",
+            "BROWSABLE"
+          ],
+          "data": [
+            {
+              "scheme": "content",
+              "mimeType": "application/epub+zip"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/epub"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/x-epub+zip"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/pdf"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/x-mobipocket-ebook"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/vnd.amazon.ebook"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/vnd.amazon.mobi8-ebook"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/x-fictionbook+xml"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/x-fictionbook"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/x-zip-compressed-fb2"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/vnd.comicbook+zip"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/x-cbz"
+            },
+            {
+              "scheme": "file",
+              "mimeType": "application/epub+zip"
+            },
+            {
+              "scheme": "file",
+              "mimeType": "application/epub"
+            },
+            {
+              "scheme": "file",
+              "mimeType": "application/x-epub+zip"
+            },
+            {
+              "scheme": "file",
+              "mimeType": "application/pdf"
+            },
+            {
+              "scheme": "file",
+              "mimeType": "application/x-mobipocket-ebook"
+            },
+            {
+              "scheme": "file",
+              "mimeType": "application/vnd.amazon.ebook"
+            },
+            {
+              "scheme": "file",
+              "mimeType": "application/vnd.amazon.mobi8-ebook"
+            },
+            {
+              "scheme": "file",
+              "mimeType": "application/x-fictionbook+xml"
+            },
+            {
+              "scheme": "file",
+              "mimeType": "application/x-fictionbook"
+            },
+            {
+              "scheme": "file",
+              "mimeType": "application/x-zip-compressed-fb2"
+            },
+            {
+              "scheme": "file",
+              "mimeType": "application/vnd.comicbook+zip"
+            },
+            {
+              "scheme": "file",
+              "mimeType": "application/x-cbz"
+            }
+          ]
+        },
+        {
+          "action": "VIEW",
+          "category": [
+            "DEFAULT",
+            "BROWSABLE"
+          ],
+          "data": [
+            {
+              "scheme": "content",
+              "host": "*",
+              "mimeType": "application/octet-stream"
+            },
+            {
+              "scheme": "file"
+            },
+            {
+              "pathPattern": ".*\\\\.epub"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\.epub"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\..*\\\\.epub"
+            },
+            {
+              "pathPattern": ".*\\\\.mobi"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\.mobi"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\..*\\\\.mobi"
+            },
+            {
+              "pathPattern": ".*\\\\.azw3"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\.azw3"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\..*\\\\.azw3"
+            },
+            {
+              "pathPattern": ".*\\\\.azw"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\.azw"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\..*\\\\.azw"
+            },
+            {
+              "pathPattern": ".*\\\\.fb2"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\.fb2"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\..*\\\\.fb2"
+            },
+            {
+              "pathPattern": ".*\\\\.fbz"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\.fbz"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\..*\\\\.fbz"
+            },
+            {
+              "pathPattern": ".*\\\\.cbz"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\.cbz"
+            },
+            {
+              "pathPattern": ".*\\\\..*\\\\..*\\\\.cbz"
+            }
+          ]
+        }
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-image",
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "backgroundColor": "#09090B"
+        }
+      ],
+      [
+        "expo-sharing",
+        {
+          "android": {
+            "enabled": true,
+            "singleShareMimeTypes": [
+              "application/epub+zip",
+              "application/epub",
+              "application/x-epub+zip",
+              "application/pdf",
+              "application/x-mobipocket-ebook",
+              "application/vnd.amazon.ebook",
+              "application/vnd.amazon.mobi8-ebook",
+              "application/x-fictionbook+xml",
+              "application/x-fictionbook",
+              "application/x-zip-compressed-fb2",
+              "application/vnd.comicbook+zip",
+              "application/x-cbz",
+              "application/octet-stream"
+            ],
+            "multipleShareMimeTypes": [
+              "application/epub+zip",
+              "application/epub",
+              "application/x-epub+zip",
+              "application/pdf",
+              "application/x-mobipocket-ebook",
+              "application/vnd.amazon.ebook",
+              "application/vnd.amazon.mobi8-ebook",
+              "application/x-fictionbook+xml",
+              "application/x-fictionbook",
+              "application/x-zip-compressed-fb2",
+              "application/vnd.comicbook+zip",
+              "application/x-cbz",
+              "application/octet-stream"
+            ]
+          }
+        }
+      ]
+    ],
+    "scheme": "aklat",
+    "backgroundColor": "#09090B"
+  }
+}
