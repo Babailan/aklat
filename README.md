@@ -2,10 +2,11 @@
 
 A mobile app for reading your own ebooks, built with React Native and Expo. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-**Works today (milestones 1 to 3):**
+**Works today (milestones 1 to 4):**
 - **Formats:** EPUB, PDF, MOBI, AZW3, FB2 and CBZ comics. Books with DRM or a password can't be opened.
 - **Library:** covers, progress and filters. A new library starts with a short sample book.
 - **Reader:** page or scroll layout, contents, themes, fonts, text size, and zoom for PDFs and comics. Your place is saved in every book.
+- **Marks and search:** bookmarks in every format, highlights and notes in EPUB, MOBI, AZW3 and FB2, and search inside a book.
 - **From other apps:** open or share a book into Aklat. Expo Go can't receive files, so this needs a standalone build.
 
 ## Run it

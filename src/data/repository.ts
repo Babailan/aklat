@@ -2,11 +2,15 @@ import { and, desc, eq, sql } from 'drizzle-orm';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import type { SqliteRemoteResult } from 'drizzle-orm/sqlite-proxy';
 
-import { books, preferences, progress } from './schema';
+import { comparePositions } from './position';
+import { annotations, books, preferences, progress } from './schema';
 import { FINISHED_FROM } from './status';
 
 export type Database = BaseSQLiteDatabase<'async', SqliteRemoteResult>;
 export type NewBook = typeof books.$inferInsert;
+export type Annotation = typeof annotations.$inferSelect;
+export type NewAnnotation = Pick<Annotation, 'type' | 'position' | 'text' | 'chapter'>
+  & Partial<Pick<Annotation, 'note' | 'color'>>;
 export type Position = { cfi: string; fraction: number; chapter: string | null };
 export type LibraryBook = typeof books.$inferSelect & {
   cfi: string | null;
@@ -85,6 +89,23 @@ export function createRepository(db: Database) {
           .where(and(eq(books.id, bookId), eq(books.finished, false)));
       }
       changed();
+    },
+
+    /** In the order they appear in the book. */
+    listAnnotations: async (bookId: string): Promise<Annotation[]> =>
+      (await db.select().from(annotations).where(eq(annotations.bookId, bookId)))
+        .sort((a, b) => comparePositions(a.position, b.position)),
+
+    async addAnnotation(bookId: string, annotation: NewAnnotation, at = Date.now()) {
+      await db.insert(annotations).values({ ...annotation, bookId, createdAt: at, updatedAt: at });
+    },
+
+    async updateAnnotation(id: string, changes: Partial<Pick<Annotation, 'note' | 'color'>>, at = Date.now()) {
+      await db.update(annotations).set({ ...changes, updatedAt: at }).where(eq(annotations.id, id));
+    },
+
+    async deleteAnnotation(id: string) {
+      await db.delete(annotations).where(eq(annotations.id, id));
     },
 
     async getPreference<T>(key: string): Promise<T | null> {

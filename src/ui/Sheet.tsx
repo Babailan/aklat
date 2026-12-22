@@ -1,9 +1,12 @@
 import { X } from 'lucide-react-native';
 import type { ReactNode } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, type } from './theme';
+
+/** Runs once a sheet that was just closed is out of the way: iOS shows one window at a time. */
+export const afterSheet = (action: () => void) => void setTimeout(action, Platform.OS === 'ios' ? 500 : 0);
 
 type Props = {
   visible: boolean;

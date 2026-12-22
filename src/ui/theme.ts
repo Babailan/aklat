@@ -1,5 +1,6 @@
 import type { TextStyle } from 'react-native';
 
+import type { HighlightColor } from '../data/schema';
 import type { FontKey, PageStyle } from '../engines/bridge';
 
 export const colors = {
@@ -14,6 +15,13 @@ export const colors = {
   destructive: '#EF4444',
   destructiveButton: '#DC2626',
   scrim: 'rgba(0,0,0,0.6)',
+};
+
+export const highlightColors: Record<HighlightColor, string> = {
+  yellow: '#FACC15',
+  green: '#4ADE80',
+  blue: '#60A5FA',
+  pink: '#F472B6',
 };
 
 const geist = 'Geist_400Regular';

@@ -28,7 +28,34 @@ export type ReaderCommand =
   | { type: 'right' }
   | { type: 'goTo'; target: string }
   | { type: 'goToFraction'; fraction: number }
-  | { type: 'setStyle'; style: PageStyle };
+  | { type: 'setStyle'; style: PageStyle }
+  /** Every bookmark and highlight in the book. Replaces the ones sent before. */
+  | { type: 'setMarks'; bookmarks: string[]; highlights: PageHighlight[] }
+  | { type: 'deselect' }
+  /** Answered by `searched`, several times. A new search stops the last one. */
+  | { type: 'search'; id: number; query: string }
+  /** Goes to a result of the last search, counted from its first, and marks it. */
+  | { type: 'showHit'; index: number };
+
+/** `color` is a CSS colour; `note` tells whether there is one. */
+export type PageHighlight = { position: string; color: string; note: boolean };
+
+export type Selection = {
+  position: string;
+  text: string;
+  chapter: number | null;
+  /** Where the selection ends on the screen, from 0 at the top to 1. */
+  y: number;
+};
+
+export type SearchHit = {
+  before: string;
+  match: string;
+  after: string;
+  chapter: number | null;
+  /** Only in books with fixed pages. */
+  page: number | null;
+};
 
 export type RelocatedEvent = {
   type: 'relocated';
@@ -41,6 +68,24 @@ export type RelocatedEvent = {
   pages: number;
   /** Index into the `toc` sent with `opened`. */
   chapter: number | null;
+  /** What to save as a bookmark for this page. */
+  bookmark: string;
+  /** The first words on the page. */
+  text: string | null;
+};
+
+export type SearchedEvent = {
+  type: 'searched';
+  id: number;
+  /** Those found since the last message. */
+  hits: SearchHit[];
+  /** 0 to 1. */
+  progress: number;
+  done: boolean;
+  /** It stopped early because there were too many. */
+  limited: boolean;
+  /** False in books that are only pictures, such as scanned PDFs. */
+  hasText: boolean;
 };
 
 export type ReaderEvent =
@@ -53,6 +98,11 @@ export type ReaderEvent =
   | { type: 'opened'; toc: TocItem[]; rtl: boolean }
   | RelocatedEvent
   | { type: 'tap'; x: number; y: number }
+  /** The bookmarks on the page being shown. */
+  | { type: 'bookmarksHere'; positions: string[] }
+  | { type: 'selected'; selection: Selection | null }
+  | { type: 'highlightTapped'; position: string; y: number }
+  | SearchedEvent
   | { type: 'externalLink'; href: string }
   | { type: 'error'; message: string; reason: 'password' | 'damaged' };
 

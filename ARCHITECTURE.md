@@ -1,4 +1,4 @@
-# Aklat (Mobile Ebook Reader) — Architecture (v0.8, milestone 3 built)
+# Aklat (Mobile Ebook Reader) — Architecture (v0.9, milestone 4 built)
 
 A mobile app for **Android and iOS**, built with **React Native + Expo**, where you import publications (EPUB first, then PDF, MOBI/AZW3, FB2, CBZ comics) into a personal library and read them with saved progress, bookmarks and highlights.
 
@@ -143,8 +143,8 @@ Each engine is a React component plus a ref handle that implements this interfac
 3. The page keeps the latest 12 MB, so a book of any size can be opened.
 
 **Message protocol:** typed in `src/engines/bridge.ts`; every message carries `v: 1`.
-- App → page: `open`, `inspect`, `chunk`, `left`, `right`, `goTo`, `goToFraction`, `setStyle` (M4 adds search and annotations).
-- Page → app: `ready`, `read`, `resource`, `details`, `opened`, `relocated`, `tap`, `externalLink`, `error` (M4 adds selection and search hits).
+- App → page: `open`, `inspect`, `chunk`, `left`, `right`, `goTo`, `goToFraction`, `setStyle`, `setMarks`, `deselect`, `search`, `showHit`.
+- Page → app: `ready`, `read`, `resource`, `details`, `opened`, `relocated`, `tap`, `externalLink`, `bookmarksHere`, `selected`, `highlightTapped`, `searched`, `error`.
 
 **Safety:** foliate-js's frames allow scripts, because of a WebKit bug, so its sandbox alone doesn't stop a book's own code. The page therefore has a content security policy that allows only its own script (by hash) and no network. Books' pages inherit it. All other navigation is blocked, and outside links ask before opening the browser.
 
@@ -211,6 +211,8 @@ sequenceDiagram
 - **Lifecycle:** save position on each page turn (debounced ~1 s) and immediately on `AppState` → `background`.
 - **Bottom sheets** (`@gorhom/bottom-sheet`) for TOC, font/theme, bookmarks and highlights.
 
+- **Selected text:** Android's own menu is turned off (`menuItems={[]}`) and Aklat shows its bar with colors, note, copy and remove.
+
 ### 4.7 Location model
 
 ```ts
@@ -220,7 +222,13 @@ type Location =
 // each saved position also stores `fraction` (0–1) for progress bars and sorting
 ```
 
-Highlights store a start/end location plus the selected text, so they stay correct when font size changes.
+Highlights store a CFI that covers the text plus the text itself, so they stay correct when the font size changes. Bookmarks store where the page starts and its first words. `src/data/position.ts` sorts both by their place in the book.
+
+The app owns the marks and sends the whole list to the reader page, which draws them and says which bookmarks are on the page being shown.
+
+**Highlights are for text books only.** A PDF page is a picture, so selecting its text needs an invisible layer of text on top; that is left for later. Bookmarks work in every format.
+
+**Search** (`reader-web/search.js`) goes through the book part by part and sends results as it finds them, 500 at most. It ignores capitals, accents, line breaks and curly quotes. For PDFs it uses the text inside the file, so scanned pages can't be searched.
 
 ### 4.8 Google sign-in and Drive sync
 
@@ -285,8 +293,8 @@ books        id, hash (unique), format, title, authors (JSON), language, publish
              file_size, cover_path, added_at, last_opened_at,
              drive_file_id, updated_at, deleted_at
 progress     book_id (PK), location (JSON), fraction, updated_at, device_id
-annotations  id, book_id, type (bookmark|highlight|note), start (JSON), end (JSON),
-             text, note, color, created_at, updated_at, deleted_at
+annotations  id, book_id, type (bookmark|highlight), position, text, note, color,
+             chapter, created_at, updated_at, deleted_at (with sync)
 collections  id, name, updated_at, deleted_at
 collection_books  collection_id, book_id
 preferences  key (PK), value (JSON), updated_at
@@ -296,7 +304,7 @@ sync_state   key (PK), value     -- drive page token, last sync time, account id
 ```
 
 Indexes: `books.hash`, `books.title`, `books.last_opened_at`, `annotations.book_id`.
-Migrations are a hand-written, append-only list in `src/data/schema.ts`, run at startup. M1 has `books`, `progress` and `preferences`; the other tables and columns come with their milestones. `books.id` is the file's MD5, so there is no separate hash column.
+Migrations are a hand-written, append-only list in `src/data/schema.ts`, run at startup. So far there are `books`, `progress`, `annotations` and `preferences`; the other tables and columns come with their milestones. `books.id` is the file's MD5, so there is no separate hash column.
 
 ---
 
@@ -307,11 +315,11 @@ aklat/
   src/
     app/                     Screens: _layout, index (Library), reader/[id]; +native-intent (files from other apps)
     ui/                      Theme, sheets, slider, book cover
-    services/                importer, ImportProvider, incoming, useLibrary, usePositionSaver, useReaderSettings
+    services/                importer, ImportProvider, incoming, useLibrary, useAnnotations, usePositionSaver, useReaderSettings
     formats/                 detect.ts, epub.ts, source.ts
-    data/                    schema.ts, repository.ts, db.ts, files.ts
+    data/                    schema.ts, repository.ts, position.ts, status.ts, db.ts, files.ts
     engines/                 bridge.ts, ReaderFrame.tsx, BookInspector.tsx, answer.ts, generated/ (built reader pages)
-  reader-web/                main.js (foliate-js), pages.js, viewer.js, pdf.js, comic.js, bridge.js, build.mjs
+  reader-web/                main.js (foliate-js), pages.js, viewer.js, pdf.js, comic.js, search.js, bridge.js, build.mjs
   tests/
 ```
 
@@ -335,7 +343,7 @@ Files ending in `.web.ts(x)` only serve the browser preview used in development.
 1. **M1 — EPUB reader core (runs in Expo Go) — built, tested on the Android emulator:** Expo project, reader-web bundle with foliate-js, document picker import of EPUB, library grid with covers, reader with page turns, TOC, saved progress, themes and font size.
 2. **M2 — Open with / Share** on Android and iOS — built. Tested on the Android emulator with a standalone build; the iOS side is configured but untested.
 3. **M3 — More formats — built:** PDF, MOBI/AZW3, FB2 (also zipped) and CBZ. Tested on the Android emulator. AZW3 and iOS are untested.
-4. **M4 — Annotations:** bookmarks, highlights, notes, in-book search.
+4. **M4 — Annotations — built:** bookmarks in every format, highlights and notes in text books, search in text books and PDFs. Tested on the Android emulator; iOS is untested. Highlights in PDFs come later.
 5. **M5 — Library polish:** sort/filter/search, collections, delete, storage view.
 6. **M6 — Google sign-in + Drive sync:** sign-in, book backup to Drive, progress/annotation sync, cloud-only books, Settings sync section.
 7. **M7 — Release:** Google OAuth consent screen + verification, EAS Build for Play Store and App Store, icons, splash screen.

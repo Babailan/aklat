@@ -14,6 +14,11 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 const middle = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 
+const parsePlace = place => {
+    const [, page, offset] = /^page:(\d+)(?::([\d.]+))?$/.exec(place ?? '') ?? []
+    return { index: Number(page ?? 0), offset: Number(offset ?? 0) }
+}
+
 export class Viewer {
     #source
     #onPlace
@@ -31,6 +36,7 @@ export class Viewer {
     #observer
     #touches = new Map()
     #gesture = null
+    #marks = null // boxes around a search result: { index, boxes }
 
     constructor(source, onPlace) {
         this.#source = source
@@ -41,9 +47,9 @@ export class Viewer {
     }
 
     async open(place, flow) {
-        const [, page, offset] = /^page:(\d+)(?::([\d.]+))?$/.exec(place ?? '') ?? []
-        this.#current = clamp(Number(page ?? 0), 0, this.#source.count - 1)
-        this.#top = { index: this.#current, offset: Number(offset ?? 0) }
+        const { index, offset } = parsePlace(place)
+        this.#current = clamp(index, 0, this.#source.count - 1)
+        this.#top = { index: this.#current, offset }
         this.#typical = await this.#source.size(0)
         this.setFlow(flow)
     }
@@ -59,7 +65,51 @@ export class Viewer {
     previous() { this.goTo(this.#current - 1, true) }
     get rtl() { return this.#source.rtl }
 
+    goToPlace(place) {
+        const { index, offset } = parsePlace(place)
+        this.goTo(index)
+        this.#scrollDown(index, offset)
+    }
+
+    /** Goes to a page and draws boxes on it, given as fractions of the page. */
+    show(index, boxes) {
+        this.goTo(index)
+        this.#marks = { index, boxes }
+        const page = this.#pages.get(index)
+        if (page.drawn) this.#fill(page, page.el.firstChild)
+        // Leaves some of the text above it in view.
+        const above = innerHeight * 0.3 / page.el.offsetHeight
+        this.#scrollDown(index, Math.max(0, (boxes[0]?.top ?? 0) - above))
+    }
+
+    #scrollDown(index, offset) {
+        const page = this.#pages.get(index)
+        if (this.#flow === 'scrolled' && page && offset)
+            this.#root.scrollTop = page.el.offsetTop + offset * page.el.offsetHeight
+    }
+
+    #clearMarks() {
+        const page = this.#marks && this.#pages.get(this.#marks.index)
+        this.#marks = null
+        page?.el.querySelector('.marks')?.remove()
+    }
+
+    /** Puts the drawn page in place, with any boxes on top. */
+    #fill(page, picture) {
+        page.el.replaceChildren(picture)
+        if (this.#marks?.index !== page.index) return
+        const marks = document.createElement('div')
+        marks.className = 'marks'
+        marks.append(...this.#marks.boxes.map(box => {
+            const el = document.createElement('div')
+            for (const [side, part] of Object.entries(box)) el.style[side] = `${part * 100}%`
+            return el
+        }))
+        page.el.append(marks)
+    }
+
     goTo(index, animate = false) {
+        this.#clearMarks()
         index = clamp(index, 0, this.#source.count - 1)
         const step = index - this.#current
         this.#current = index
@@ -136,7 +186,7 @@ export class Viewer {
             const picture = await this.#source.draw(page.index, target, () => job === page.job)
             if (job !== page.job) return picture?.release?.()
             page.el.firstChild?.release?.()
-            page.el.replaceChildren(picture)
+            this.#fill(page, picture)
             page.drawn = target
         } catch (e) {
             if (job !== page.job) return

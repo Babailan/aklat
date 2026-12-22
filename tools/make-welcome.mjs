@@ -19,7 +19,14 @@ const chapters = [
       <li>the space between lines</li>
       <li>whether you turn pages or scroll</li>
     </ul>
-    <p><strong>Contents</strong> lists the chapters, so you can jump straight to one. The slider moves you through the whole book.</p>`],
+    <p><strong>Contents</strong> lists the chapters, so you can jump straight to one. The slider moves you through the whole book.</p>
+    <h2>Keep what matters</h2>
+    <ul>
+      <li><strong>Highlight:</strong> hold your finger on a word, then pick a color or write a note.</li>
+      <li><strong>Bookmark:</strong> tap the middle of the page, then the bookmark at the top.</li>
+      <li><strong>Search:</strong> tap the magnifying glass next to it.</li>
+    </ul>
+    <p>You’ll find everything you marked under <strong>Notes</strong>.</p>`],
   ['Add your own books', `
     <p>In the library, tap <strong>Import</strong> and pick one file or several. You can also open or share a book from another app and choose Aklat.</p>
     <p>Aklat reads these files:</p>

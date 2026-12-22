@@ -3,6 +3,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.min.mjs'
 import workerSource from 'pdf-worker'
 
 import { loadResource } from './bridge.js'
+import { findAll } from './search.js'
 
 const RANGE = 256 * 1024
 
@@ -56,6 +57,46 @@ export const openPdf = async file => {
     const title = text(info?.Title)
     const links = new Map()
 
+    // Turns a point in the PDF's own coordinates into fractions of the page.
+    const placer = page => {
+        const { width, height, transform: m } = page.getViewport({ scale: 1 })
+        return (x, y) => [(m[0] * x + m[2] * y + m[4]) / width, (m[1] * x + m[3] * y + m[5]) / height]
+    }
+
+    /** The box around part of a piece of text, from `from` to `to` (0 to 1) along it. */
+    const boxOf = ({ transform: [a, b, , , x, y], width, height, dir }, from, to, at) => {
+        if (dir === 'rtl') [from, to] = [1 - to, 1 - from]
+        const size = Math.hypot(a, b) || 1
+        const [dx, dy] = [a / size, b / size]
+        const corners = [from * width, to * width].flatMap(along => [-0.22 * height, 0.95 * height].map(up =>
+            at(x + dx * along - dy * up, y + dy * along + dx * up)))
+        const xs = corners.map(([cx]) => cx)
+        const ys = corners.map(([, cy]) => cy)
+        const [left, top] = [Math.min(...xs), Math.min(...ys)]
+        return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top }
+    }
+
+    const find = async (i, query) => {
+        const page = await pdf.getPage(i + 1)
+        const pieces = []
+        let all = ''
+        for (const item of (await page.getTextContent()).items) {
+            if (item.str) pieces.push({ item, start: all.length, end: all.length + item.str.length })
+            all += item.str + (item.hasEOL ? '\n' : '')
+        }
+        const at = placer(page)
+        return {
+            hasText: /\S/.test(all),
+            found: findAll(all, query).map(({ start, end, shown }) => ({
+                shown,
+                boxes: pieces.filter(piece => piece.start < end && piece.end > start).map(({ item, ...piece }) => {
+                    const part = offset => Math.min(1, Math.max(0, (offset - piece.start) / item.str.length))
+                    return boxOf(item, part(start), part(end), at)
+                }),
+            })),
+        }
+    }
+
     const render = async (i, width, wanted = () => true) => {
         const page = await pdf.getPage(i + 1)
         const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width })
@@ -85,11 +126,11 @@ export const openPdf = async file => {
             return { width, height }
         },
         draw: render,
+        find,
         async linkAt(i, x, y) {
             if (!links.has(i)) links.set(i, (async () => {
                 const page = await pdf.getPage(i + 1)
-                const { width, height, transform: m } = page.getViewport({ scale: 1 })
-                const at = (px, py) => [(m[0] * px + m[2] * py + m[4]) / width, (m[1] * px + m[3] * py + m[5]) / height]
+                const at = placer(page)
                 return (await page.getAnnotations()).filter(a => a.subtype === 'Link' && (a.url || a.dest))
                     .map(({ rect, url, dest }) => ({ corners: [at(rect[0], rect[1]), at(rect[2], rect[3])], url, dest }))
             })())

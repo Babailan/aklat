@@ -1,4 +1,5 @@
 import type { BookFormat } from '../formats/detect';
+import { sql } from 'drizzle-orm';
 import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const books = sqliteTable('books', {
@@ -25,6 +26,25 @@ export const progress = sqliteTable('progress', {
   cfi: text('cfi').notNull(),
   fraction: real('fraction').notNull(),
   chapter: text('chapter'),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink';
+
+/** Bookmarks and highlights. A note belongs to a highlight. */
+export const annotations = sqliteTable('annotations', {
+  /** Random, so that marks made on two phones never clash. */
+  id: text('id').primaryKey().default(sql`(lower(hex(randomblob(16))))`),
+  bookId: text('book_id').notNull().references(() => books.id, { onDelete: 'cascade' }),
+  type: text('type').$type<'bookmark' | 'highlight'>().notNull(),
+  /** As in `progress.cfi`. A highlight's covers all of its text. */
+  position: text('position').notNull(),
+  /** The highlighted text, or the first words of a bookmarked page. */
+  text: text('text'),
+  note: text('note'),
+  color: text('color').$type<HighlightColor>(),
+  chapter: text('chapter'),
+  createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
 });
 
@@ -56,4 +76,17 @@ export const migrations = [
   );
   CREATE TABLE preferences (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);`,
   'ALTER TABLE books ADD COLUMN finished INTEGER',
+  `CREATE TABLE annotations (
+    id TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    position TEXT NOT NULL,
+    text TEXT,
+    note TEXT,
+    color TEXT,
+    chapter TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX annotations_book ON annotations (book_id);`,
 ];

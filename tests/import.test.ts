@@ -8,6 +8,7 @@ import { unzipSync, zipSync } from 'fflate';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
 
 import { createRepository } from '../src/data/repository';
+import { comparePositions } from '../src/data/position';
 import { migrations } from '../src/data/schema';
 import { statusOf } from '../src/data/status';
 import { detectFormat, isProtectedMobi } from '../src/formats/detect';
@@ -18,6 +19,7 @@ import { importBooks, type ImportFiles, type Inspect } from '../src/services/imp
 import { deliver, fileFromLink, isShareLink, onIncoming } from '../src/services/incoming';
 import { addWelcomeBook } from '../src/services/welcome';
 import { makeComic, makeFb2, makeMobi, makePdf } from './book-fixtures';
+import { findAll } from '../reader-web/search.js';
 import { makeEpub } from './fixtures';
 
 const detect = (bytes: Uint8Array) => detectFormat(sourceOf(bytes));
@@ -316,4 +318,45 @@ test('a finished mark wins over progress until the book is read again', async ()
   await read(0.5);
   await read(1);
   assert.equal(await status(), 'finished');
+});
+
+test('annotations are kept per book in reading order', async () => {
+  const { repository, files, pick } = setup();
+  const { bookIds: [id] } = await importBooks([pick('a.epub', makeEpub())], repository, files, neverInspect);
+  const add = (position: string, extra = {}) =>
+    repository.addAnnotation(id, { type: 'highlight', position, text: position, chapter: null, ...extra });
+  await add('epubcfi(/6/10!/4/2/1:0)');
+  await add('epubcfi(/6/4[a^],1]!/4,/10/1:3,/12/1:5)', { color: 'green' });
+  await add('epubcfi(/6/4!/4/2/1:12)');
+  await add('epubcfi(/6/4!/4/2/1:7)');
+
+  const list = await repository.listAnnotations(id);
+  assert.deepEqual(list.map(({ position }) => position), [
+    'epubcfi(/6/4!/4/2/1:7)', 'epubcfi(/6/4!/4/2/1:12)',
+    'epubcfi(/6/4[a^],1]!/4,/10/1:3,/12/1:5)', 'epubcfi(/6/10!/4/2/1:0)',
+  ]);
+  assert.equal(new Set(list.map((item) => item.id)).size, 4);
+
+  await repository.updateAnnotation(list[2].id, { note: 'Look this up' });
+  await repository.deleteAnnotation(list[0].id);
+  const [, edited] = await repository.listAnnotations(id);
+  assert.deepEqual([edited.note, edited.color], ['Look this up', 'green']);
+
+  await repository.deleteBook(id);
+  assert.deepEqual(await repository.listAnnotations(id), []);
+});
+
+test('positions in fixed pages sort by page, then by height', () => {
+  const places = ['page:12', 'page:2:0.5', 'page:2', 'page:12:0.25'];
+  assert.deepEqual(places.sort(comparePositions), ['page:2', 'page:2:0.5', 'page:12', 'page:12:0.25']);
+});
+
+test('book search ignores case, accents, line breaks and curly quotes', () => {
+  const found = (text: string, query: string) => findAll(text, query).map(({ start, end }) => text.slice(start, end));
+  assert.deepEqual(found('A Café\n  by the café', 'CAFE'), ['Café', 'café']);
+  assert.deepEqual(found('The quiet\n   harbour', 'quiet harbour'), ['quiet\n   harbour']);
+  assert.deepEqual(found('She said “don’t”.', '"don\'t"'), ['“don’t”']);
+  assert.deepEqual(found('Cafe\u0301 x', 'cafe'), ['Cafe\u0301']);
+  assert.deepEqual(found('Гавань и гавань', 'ГАВАНЬ'), ['Гавань', 'гавань']);
+  assert.deepEqual(found('anything', '  '), []);
 });

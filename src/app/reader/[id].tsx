@@ -1,27 +1,35 @@
+import { setStringAsync } from 'expo-clipboard';
 import { useKeepAwake } from 'expo-keep-awake';
 import { NavigationBar } from 'expo-navigation-bar';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { ChevronLeft, List, Type } from 'lucide-react-native';
+import { Bookmark, ChevronLeft, Highlighter, List, Search, Type } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getRepository } from '../../data/db';
 import { openBook, type OpenBook } from '../../data/files';
-import type { LibraryBook } from '../../data/repository';
+import type { Annotation, LibraryBook } from '../../data/repository';
+import type { HighlightColor } from '../../data/schema';
 import { answer } from '../../engines/answer';
-import type { ReaderEvent, RelocatedEvent, TocItem } from '../../engines/bridge';
+import type { ReaderEvent, RelocatedEvent, Selection, TocItem } from '../../engines/bridge';
 import { ReaderFrame } from '../../engines/ReaderFrame';
 import type { ReaderFrameHandle } from '../../engines/ReaderFrame.types';
 import { hasFixedPages } from '../../formats/detect';
+import { useAnnotations } from '../../services/useAnnotations';
 import { usePositionSaver } from '../../services/usePositionSaver';
 import { useReaderSettings } from '../../services/useReaderSettings';
 import { AlertDialog, type DialogContent } from '../../ui/AlertDialog';
 import { ContentsSheet } from '../../ui/ContentsSheet';
 import { DisplaySheet } from '../../ui/DisplaySheet';
+import { HighlightBar } from '../../ui/HighlightBar';
+import { NoteDialog } from '../../ui/NoteDialog';
+import { NotesSheet } from '../../ui/NotesSheet';
+import { SearchScreen, type SearchResults } from '../../ui/SearchScreen';
+import { afterSheet } from '../../ui/Sheet';
 import { Slider } from '../../ui/Slider';
-import { colors, pageThemes, toPageStyle, type, type ReaderSettings } from '../../ui/theme';
+import { colors, highlightColors, pageThemes, toPageStyle, type, type ReaderSettings } from '../../ui/theme';
 
 export default function ReaderScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -63,6 +71,9 @@ type ReaderProps = {
   onSettings: (settings: ReaderSettings) => void;
 };
 
+/** Selected text, or a highlight that was tapped. */
+type Marked = Pick<Selection, 'position' | 'text' | 'y'> & { chapter: string | null; highlight: Annotation | null };
+
 function Reader({ book, file, settings, onSettings }: ReaderProps) {
   useKeepAwake(undefined, { suppressDeactivateWarnings: true });
   const router = useRouter();
@@ -78,13 +89,83 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
   const [chapters, setChapters] = useState<TocItem[]>([]);
   const [place, setPlace] = useState<RelocatedEvent | null>(null);
   const [controls, setControls] = useState(false);
-  const [sheet, setSheet] = useState<'contents' | 'display' | null>(null);
+  const [sheet, setSheet] = useState<'contents' | 'notes' | 'display' | 'search' | null>(null);
   const [dialog, setDialog] = useState<DialogContent | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Rises each time the page has opened the book and needs its marks.
+  const [opened, setOpened] = useState(0);
+  const { annotations, change } = useAnnotations(book.id, () =>
+    setDialog({ title: 'Couldn’t save the change', message: 'Try again in a moment.' }));
+  const [here, setHere] = useState<string[]>([]);
+  const [marked, setMarked] = useState<Marked | null>(null);
+  const [noteFor, setNoteFor] = useState<Marked | null>(null);
+  const [results, setResults] = useState<SearchResults | null>(null);
+  const searchId = useRef(0);
+
+  useEffect(() => {
+    if (!opened) return;
+    const highlights = annotations.filter(({ type }) => type === 'highlight');
+    frame.current?.send({
+      type: 'setMarks',
+      bookmarks: annotations.filter(({ type }) => type === 'bookmark').map(({ position }) => position),
+      highlights: highlights.map(({ position, color, note }) => (
+        { position, color: highlightColors[color ?? 'yellow'], note: !!note })),
+    });
+  }, [annotations, opened]);
 
   const fixed = hasFixedPages(book.format);
   const theme = pageThemes[settings.theme];
   const chapterName = place?.chapter == null ? null : (chapters[place.chapter]?.label ?? null);
+
+  const labelOf = (chapter: number | null) => (chapter == null ? null : (toc.current[chapter]?.label ?? null));
+
+  const toggleBookmark = () => {
+    if (!place) return;
+    const saved = annotations.filter(({ type, position }) => type === 'bookmark' && here.includes(position));
+    void change(async (repository) => {
+      if (saved.length) await Promise.all(saved.map(({ id }) => repository.deleteAnnotation(id)));
+      else {
+        await repository.addAnnotation(book.id, {
+          type: 'bookmark', position: place.bookmark, text: place.text, chapter: labelOf(place.chapter),
+        });
+      }
+    });
+  };
+
+  const stopMarking = () => {
+    setMarked(null);
+    frame.current?.send({ type: 'deselect' });
+  };
+
+  /** Changes a highlight, or makes one of the selected text. */
+  const saveHighlight = ({ position, text, chapter, highlight }: Marked, changes: { color?: HighlightColor; note?: string | null }) => {
+    // Selecting exactly the same text again changes the highlight it already has.
+    const existing = highlight ?? annotations.find((item) => item.type === 'highlight' && item.position === position);
+    stopMarking();
+    void change((repository) => existing
+      ? repository.updateAnnotation(existing.id, changes)
+      : repository.addAnnotation(book.id, { type: 'highlight', position, text, chapter, color: 'yellow', ...changes }));
+  };
+
+  const removeAnnotation = (annotation: Annotation) => {
+    const remove = () => void change((repository) => repository.deleteAnnotation(annotation.id));
+    setMarked(null);
+    if (!annotation.note) return remove();
+    // Only what the reader wrote can't be brought back with a tap.
+    setSheet(null);
+    afterSheet(() => setDialog({
+      title: 'Remove this highlight?',
+      message: 'Your note is removed with it.',
+      action: { label: 'Remove', destructive: true, onPress: remove },
+    }));
+  };
+
+  const search = (query: string) => {
+    const id = ++searchId.current;
+    setResults({ id, hits: [], progress: 0, done: false, limited: false, hasText: true });
+    frame.current?.send({ type: 'search', id, query });
+  };
 
   const changeSettings = (next: ReaderSettings) => {
     onSettings(next);
@@ -110,19 +191,43 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
       case 'opened':
         toc.current = event.toc;
         setChapters(event.toc);
+        setOpened((count) => count + 1);
+        setResults(null); // The page no longer knows them if it had to start again.
         break;
       case 'relocated': {
+        // It's also sent after a touch that didn't turn the page.
+        if (event.cfi !== lastCfi.current) setMarked((current) => (current?.highlight ? null : current));
         lastCfi.current = event.cfi;
         setPlace(event);
-        const chapter = event.chapter == null ? null : (toc.current[event.chapter]?.label ?? null);
-        savePosition({ cfi: event.cfi, fraction: event.fraction, chapter });
+        savePosition({ cfi: event.cfi, fraction: event.fraction, chapter: labelOf(event.chapter) });
         break;
       }
       case 'tap':
-        if (controls) setControls(false);
+        if (marked) stopMarking();
+        else if (controls) setControls(false);
         else if (event.x < 0.28) send?.({ type: 'left' });
         else if (event.x > 0.72) send?.({ type: 'right' });
         else setControls(true);
+        break;
+      case 'bookmarksHere':
+        setHere(event.positions);
+        break;
+      case 'selected':
+        if (event.selection) {
+          setControls(false);
+          setMarked({ ...event.selection, chapter: labelOf(event.selection.chapter), highlight: null });
+        } else setMarked((current) => (current?.highlight ? current : null));
+        break;
+      case 'highlightTapped': {
+        const highlight = annotations.find(({ type, position }) => type === 'highlight' && position === event.position);
+        if (!highlight) break;
+        setControls(false);
+        setMarked({ position: event.position, y: event.y, text: highlight.text ?? '', chapter: highlight.chapter, highlight });
+        break;
+      }
+      case 'searched':
+        setResults((current) => current?.id === event.id
+          ? { ...event, hits: [...current.hits, ...event.hits] } : current);
         break;
       case 'externalLink':
         if (!/^(https?|mailto):/i.test(event.href)) break;
@@ -175,6 +280,21 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
             <Text style={type.label} numberOfLines={1}>{book.title}</Text>
             <Text style={type.caption} numberOfLines={1}>{chapterName ?? book.author}</Text>
           </View>
+          {place && book.format !== 'cbz' ? (
+            <Pressable onPress={() => setSheet('search')} style={styles.back} accessibilityRole="button" accessibilityLabel="Search in book">
+              <Search size={19} color={colors.text} />
+            </Pressable>
+          ) : null}
+          {place ? (
+            <Pressable
+              onPress={toggleBookmark}
+              style={styles.back}
+              accessibilityRole="button"
+              accessibilityLabel={here.length ? 'Remove bookmark' : 'Bookmark this page'}
+            >
+              <Bookmark size={19} color={colors.text} fill={here.length ? colors.text : 'none'} />
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
 
@@ -190,6 +310,7 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
           </View>
           <View style={styles.actions}>
             <Action icon={List} label="Contents" onPress={() => setSheet('contents')} />
+            <Action icon={fixed ? Bookmark : Highlighter} label={fixed ? 'Bookmarks' : 'Notes'} onPress={() => setSheet('notes')} />
             <Action icon={Type} label="Display" onPress={() => setSheet('display')} />
           </View>
         </View>
@@ -208,6 +329,56 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
           if (href) frame.current?.send({ type: 'goTo', target: href });
         }}
       />
+      <NotesSheet
+        visible={sheet === 'notes'}
+        fixedPages={fixed}
+        annotations={annotations}
+        onClose={() => setSheet(null)}
+        onSelect={({ position }) => {
+          setSheet(null);
+          setControls(false);
+          frame.current?.send({ type: 'goTo', target: position });
+        }}
+        onRemove={removeAnnotation}
+      />
+      <SearchScreen
+        visible={sheet === 'search'}
+        chapters={chapters}
+        results={results}
+        onSearch={search}
+        onClose={() => setSheet(null)}
+        onSelect={(index) => {
+          setSheet(null);
+          setControls(false);
+          frame.current?.send({ type: 'showHit', index });
+        }}
+      />
+      {marked ? (
+        <HighlightBar
+          color={marked.highlight?.color ?? null}
+          note={marked.highlight?.note ?? null}
+          edge={marked.y > 0.6 ? { top: pageInsets.top + 12 } : { bottom: pageInsets.bottom + 16 }}
+          onColor={(color) => saveHighlight(marked, { color })}
+          onNote={() => setNoteFor(marked)}
+          onCopy={() => {
+            setStringAsync(marked.text).catch(console.warn);
+            stopMarking();
+          }}
+          onRemove={() => marked.highlight && removeAnnotation(marked.highlight)}
+        />
+      ) : null}
+      {noteFor ? (
+        <NoteDialog
+          quote={noteFor.text}
+          note={noteFor.highlight?.note ?? ''}
+          onClose={() => setNoteFor(null)}
+          onSave={(note) => {
+            setNoteFor(null);
+            // An empty note on new text would only leave a highlight nobody asked for.
+            if (note || noteFor.highlight) saveHighlight(noteFor, { note: note || null });
+          }}
+        />
+      ) : null}
       <DisplaySheet visible={sheet === 'display'} fixedPages={fixed} settings={settings} onChange={changeSettings} onClose={() => setSheet(null)} />
       <AlertDialog content={dialog} onClose={() => setDialog(null)} />
     </View>

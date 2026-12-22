@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import { BookOpen, FolderOpen, Plus, X } from 'lucide-react-native';
 import { useState } from 'react';
-import { FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getRepository } from '../data/db';
@@ -15,7 +15,7 @@ import { BookCover } from '../ui/BookCover';
 import { BookSheet } from '../ui/BookSheet';
 import { Chips, ProgressBar } from '../ui/controls';
 import { OptionRow } from '../ui/OptionRow';
-import { Sheet } from '../ui/Sheet';
+import { afterSheet, Sheet } from '../ui/Sheet';
 import { colors, type } from '../ui/theme';
 
 type Filter = 'all' | ReadingStatus;
@@ -32,9 +32,6 @@ const PADDING = 20;
 const GAP = 16;
 
 const percent = (book: LibraryBook) => `${Math.round((book.fraction ?? 0) * 100)}%`;
-
-// iOS can't show another window while a sheet is still closing.
-const afterSheet = (action: () => void) => void setTimeout(action, Platform.OS === 'ios' ? 500 : 0);
 
 async function deleteBook(book: LibraryBook) {
   await (await getRepository()).deleteBook(book.id);

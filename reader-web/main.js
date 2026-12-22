@@ -1,5 +1,7 @@
 // The reader page for books whose text adapts to the screen: EPUB, MOBI, AZW3 and FB2.
 import { makeBook } from 'foliate-js/view.js'
+import { collapse, compare } from 'foliate-js/epubcfi.js'
+import { Overlayer } from 'foliate-js/overlayer.js'
 import literata from '@fontsource-variable/literata/files/literata-latin-wght-normal.woff2'
 import literataI from '@fontsource-variable/literata/files/literata-latin-wght-italic.woff2'
 import literataX from '@fontsource-variable/literata/files/literata-latin-ext-wght-normal.woff2'
@@ -14,6 +16,7 @@ import geistI from '@fontsource-variable/geist/files/geist-latin-wght-italic.wof
 import geistX from '@fontsource-variable/geist/files/geist-latin-ext-wght-normal.woff2'
 
 import { BookFile, listen, makeCover, send } from './bridge.js'
+import { createSearch, findInDocument, readText } from './search.js'
 
 const LATIN_EXT = 'U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF'
 const FONTS = {
@@ -26,6 +29,10 @@ const FONTS = {
 let view
 let style
 let toc = []
+let bookmarks = [] // positions
+let highlights = new Map() // position → { position, color, note }
+let foundAt = null // position of the search result being shown
+const search = createSearch(send)
 
 const flattenToc = (items, depth = 0) => (items ?? []).flatMap(item => [
     { label: (item.label ?? '').trim(), href: item.href ?? null, depth },
@@ -132,15 +139,131 @@ const applyStyle = next => {
     fitCurrent()
 }
 
-// Taps in a book page arrive in the page's own, very wide, column coordinates.
+// Book pages have their own, very wide, column coordinates.
+const onScreen = (doc, x, y) => {
+    const frame = doc?.defaultView?.frameElement?.getBoundingClientRect()
+    return { x: ((frame?.left ?? 0) + x) / innerWidth, y: ((frame?.top ?? 0) + y) / innerHeight }
+}
+
+const isSelecting = doc => !!doc && !(doc.getSelection()?.isCollapsed ?? true)
+let endsSelection = false // the current touch started while text was selected
+let touchedHighlight = false
+
 const reportTap = (e, doc) => {
     if (e.defaultPrevented || e.target.closest?.('a[href]')) return
-    const selection = doc?.getSelection()
-    if (selection && !selection.isCollapsed) return
-    const frame = doc?.defaultView?.frameElement?.getBoundingClientRect()
-    const x = (frame?.left ?? 0) + e.clientX
-    const y = (frame?.top ?? 0) + e.clientY
-    send({ type: 'tap', x: x / innerWidth, y: y / innerHeight })
+    if (touchedHighlight || endsSelection || isSelecting(doc)) return
+    send({ type: 'tap', ...onScreen(doc, e.clientX, e.clientY) })
+}
+
+const watchPage = (doc, index) => {
+    doc.addEventListener('pointerdown', () => { endsSelection = isSelecting(doc) }, true)
+    doc.addEventListener('click', e => {
+        touchedHighlight = false
+        // Lets foliate find out first whether a highlight was touched.
+        setTimeout(() => reportTap(e, doc))
+    })
+    if (view.isFixedLayout) return // foliate can't draw highlights there
+    let timer
+    let selected = false
+    doc.addEventListener('selectionchange', () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+            const text = isSelecting(doc) ? doc.getSelection().toString().trim() : ''
+            if (!text && !selected) return
+            selected = !!text
+            if (!text) return send({ type: 'selected', selection: null })
+            const range = doc.getSelection().getRangeAt(0)
+            const { left, bottom } = range.getBoundingClientRect()
+            send({ type: 'selected', selection: {
+                position: view.getCFI(index, range),
+                text,
+                chapter: view.getProgressOf(index, range).tocItem?.id ?? null,
+                y: onScreen(doc, left, bottom).y,
+            } })
+        }, 200)
+    })
+}
+
+// Highlights, bookmarks and the search result being shown
+
+const isHere = position => {
+    const here = view?.lastLocation?.cfi
+    if (!here) return false
+    const start = collapse(position)
+    const order = compare(start, collapse(here))
+    return order === 0 || (order > 0 && compare(start, collapse(here, true)) < 0)
+}
+
+// Measured per piece of text: foliate leaves out headings next to paragraphs.
+const boxesOf = range => {
+    const root = range.commonAncestorContainer
+    const doc = root.ownerDocument
+    const nodes = []
+    if (root.nodeType === Node.TEXT_NODE) nodes.push(root)
+    else {
+        const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+        while (walker.nextNode())
+            if (walker.currentNode.data.trim() && range.intersectsNode(walker.currentNode)) nodes.push(walker.currentNode)
+    }
+    return nodes.flatMap(node => {
+        const part = doc.createRange()
+        part.selectNodeContents(node)
+        if (node === range.startContainer) part.setStart(node, range.startOffset)
+        if (node === range.endContainer) part.setEnd(node, range.endOffset)
+        return Array.from(part.getClientRects())
+    })
+}
+const onDraw = ({ detail: { draw, annotation: { found, color, note }, range } }) => draw(() => {
+    const boxes = boxesOf(range)
+    if (found) return Overlayer.outline(boxes, { color: style.link, width: 2, padding: 1 })
+    const mark = Overlayer.highlight(boxes, { color })
+    if (!note) return mark
+    // A line below the text shows that there's a note.
+    const group = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+    group.append(mark, Overlayer.underline(boxes, { color }))
+    return group
+})
+const draw = (position, options) => view.addAnnotation({ value: position, ...options }).catch(console.warn)
+const erase = position => view.deleteAnnotation({ value: position }).catch(console.warn)
+const drawAll = () => {
+    for (const [position, highlight] of highlights) draw(position, highlight)
+    if (foundAt) draw(foundAt, { found: true })
+}
+const clearFound = async () => {
+    if (!foundAt) return
+    const position = foundAt
+    foundAt = null
+    await erase(position)
+    if (highlights.has(position)) draw(position, highlights.get(position))
+}
+const reportBookmarks = () => send({ type: 'bookmarksHere', positions: bookmarks.filter(isHere) })
+
+const setMarks = marks => {
+    bookmarks = marks.bookmarks
+    const next = new Map(marks.highlights.map(highlight => [highlight.position, highlight]))
+    if (view) for (const position of highlights.keys()) if (!next.has(position)) erase(position)
+    highlights = next
+    if (!view) return
+    drawAll()
+    reportBookmarks()
+}
+
+const findIn = query => async index => {
+    const section = view.book.sections[index]
+    if (!section.createDocument) return { hasText: false, found: [] }
+    const { hasText, found } = findInDocument(await section.createDocument(), query)
+    return { hasText, found: found.map(({ range, shown }) => ({
+        position: view.getCFI(index, range),
+        shown: { ...shown, chapter: view.getProgressOf(index, range).tocItem?.id ?? null, page: null },
+    })) }
+}
+const showHit = async ({ index }) => {
+    const hit = search.hit(index)
+    if (!hit) return
+    await clearFound()
+    await view.goTo(hit.position)
+    foundAt = hit.position
+    draw(foundAt, { found: true })
 }
 
 // Screens in the current chapter at the current text size.
@@ -153,24 +276,37 @@ const chapterPage = () => {
 }
 
 const onRelocate = ({ detail }) => {
-    const { cfi, fraction, tocItem } = detail
+    const { cfi, fraction, tocItem, range } = detail
     send({
         type: 'relocated',
         cfi,
         fraction: Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0,
         ...chapterPage(),
         chapter: tocItem?.id ?? null, // ids follow the flattened order of `toc`
+        bookmark: collapse(cfi),
+        text: range ? readText(range.cloneContents()).text.replace(/\s+/g, ' ').trim().slice(0, 160) || null : null,
     })
+    reportBookmarks()
+    if (foundAt && !isHere(foundAt)) clearFound()
 }
 
 const open = async command => {
     view?.close()
     view?.remove()
+    search.stop()
+    foundAt = null
     view = document.createElement('foliate-view')
     document.body.append(view)
     view.addEventListener('relocate', onRelocate)
-    view.addEventListener('load', ({ detail: { doc } }) =>
-        doc.addEventListener('click', e => reportTap(e, doc)))
+    view.addEventListener('load', ({ detail: { doc, index } }) => watchPage(doc, index))
+    view.addEventListener('create-overlay', drawAll)
+    view.addEventListener('draw-annotation', onDraw)
+    view.addEventListener('show-annotation', ({ detail: { value, range } }) => {
+        if (!highlights.has(value) || endsSelection) return
+        touchedHighlight = true
+        const { left, bottom } = range.getBoundingClientRect()
+        send({ type: 'highlightTapped', position: value, y: onScreen(range.startContainer.ownerDocument, left, bottom).y })
+    })
     view.addEventListener('external-link', e => {
         e.preventDefault()
         send({ type: 'externalLink', href: e.detail.href })
@@ -217,4 +353,8 @@ listen({
     goTo: ({ target }) => view?.goTo(target),
     goToFraction: ({ fraction }) => view?.goToFraction(fraction),
     setStyle: ({ style }) => applyStyle(style),
+    setMarks,
+    deselect: () => view?.deselect(),
+    search: ({ id, query }) => search.start(id, view.book.sections.length, findIn(query)),
+    showHit,
 })

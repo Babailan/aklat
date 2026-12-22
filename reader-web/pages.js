@@ -2,10 +2,15 @@
 import { BookFile, listen, makeCover, send } from './bridge.js'
 import { openComic } from './comic.js'
 import { openPdf } from './pdf.js'
+import { createSearch } from './search.js'
 import { Viewer } from './viewer.js'
 
 let viewer
+let source
 let toc = []
+let shown = null // the page number, from 0
+let bookmarks = []
+const search = createSearch(send)
 
 const load = command => (command.name.endsWith('.pdf') ? openPdf : openComic)(new BookFile(command))
 
@@ -18,6 +23,10 @@ const chapterAt = index => {
     return found
 }
 
+const reportBookmarks = () => {
+    if (shown != null) send({ type: 'bookmarksHere', positions: bookmarks.filter(position => position === `page:${shown}`) })
+}
+
 const applyStyle = style => {
     document.documentElement.style.background = style.background
     document.documentElement.style.color = style.text
@@ -28,9 +37,15 @@ listen({
     async open(command) {
         applyStyle(command.style)
         const book = await load(command)
-        viewer = new Viewer(book, ({ cfi, fraction, index }) => send({
-            type: 'relocated', cfi, fraction, page: index + 1, pages: book.count, chapter: chapterAt(index),
-        }))
+        source = book
+        viewer = new Viewer(book, ({ cfi, fraction, index }) => {
+            shown = index
+            send({
+                type: 'relocated', cfi, fraction, page: index + 1, pages: book.count, chapter: chapterAt(index),
+                bookmark: `page:${index}`, text: null,
+            })
+            reportBookmarks()
+        })
         toc = typeof book.toc === 'function' ? await book.toc() : book.toc
         send({ type: 'opened', toc, rtl: book.rtl })
         await viewer.open(command.cfi, command.style.flow)
@@ -42,7 +57,21 @@ listen({
     },
     left: () => viewer?.rtl ? viewer.next() : viewer?.previous(),
     right: () => viewer?.rtl ? viewer.previous() : viewer?.next(),
-    goTo: ({ target }) => viewer?.goTo(Number(target.slice(5))),
+    goTo: ({ target }) => viewer?.goToPlace(target),
     goToFraction: ({ fraction }) => viewer?.goToFraction(fraction),
     setStyle: ({ style }) => applyStyle(style),
+    setMarks(marks) {
+        bookmarks = marks.bookmarks
+        reportBookmarks()
+    },
+    search: ({ id, query }) => search.start(id, source.count, async index => {
+        const { hasText, found } = await source.find?.(index, query) ?? { hasText: false, found: [] }
+        return { hasText, found: found.map(({ shown, boxes }) => ({
+            index, boxes, shown: { ...shown, chapter: chapterAt(index), page: index + 1 },
+        })) }
+    }),
+    showHit({ index }) {
+        const hit = search.hit(index)
+        if (hit) viewer.show(hit.index, hit.boxes)
+    },
 })

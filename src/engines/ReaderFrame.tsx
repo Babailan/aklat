@@ -51,6 +51,8 @@ export function ReaderFrame({ ref, format, background, onEvent }: ReaderFramePro
       contentInsetAdjustmentBehavior="never"
       // Must be a list: Android crashes on a plain string.
       dataDetectorTypes={['none']}
+      // Aklat shows its own bar for selected text.
+      menuItems={[]}
     />
   );
 }

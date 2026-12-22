@@ -98,7 +98,10 @@ const pagesHtml = page(pages, {
 #viewer.scrolled { overflow: auto; touch-action: pan-x pan-y; }
 .page { display: flex; align-items: center; justify-content: center; font: 14px sans-serif; }
 .page > * { display: block; width: 100%; height: 100%; -webkit-user-drag: none; }
+.page > .marks { position: absolute; inset: 0; }
+.marks > div { position: absolute; box-sizing: border-box; background: rgba(250, 204, 21, 0.4); border-radius: 2px; }
 .paginated .page { position: absolute; will-change: transform; }
+.scrolled .page { position: relative; }
 .scrolled .page + .page { margin-top: 8px; }`,
     // The worker starts from our own code; PDF.js decodes scanned pages with WebAssembly.
     script: "'wasm-unsafe-eval'",

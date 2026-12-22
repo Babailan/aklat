@@ -1,5 +1,6 @@
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, StyleSheet, Text, View } from 'react-native';
 
+import { Button } from './Button';
 import { colors, type } from './theme';
 
 export type DialogContent = {
@@ -22,26 +23,16 @@ export function AlertDialog({ content, onClose }: Props) {
           <Text style={type.heading} numberOfLines={3} accessibilityRole="header">{title}</Text>
           <Text style={[type.body, styles.message]} numberOfLines={6}>{message}</Text>
           <View style={styles.buttons}>
-            <Pressable
-              style={({ pressed }) => [styles.button, action ? styles.outline : styles.primary, pressed && styles.pressed]}
-              onPress={onClose}
-              accessibilityRole="button"
-            >
-              <Text style={[type.label, !action && { color: colors.onPrimary }]}>{action ? 'Cancel' : 'OK'}</Text>
-            </Pressable>
+            <Button label={action ? 'Cancel' : 'OK'} variant={action ? 'outline' : 'primary'} onPress={onClose} />
             {action ? (
-              <Pressable
-                style={({ pressed }) => [
-                  styles.button, action.destructive ? styles.destructive : styles.primary, pressed && styles.pressed,
-                ]}
+              <Button
+                label={action.label}
+                variant={action.destructive ? 'destructive' : 'primary'}
                 onPress={() => {
                   onClose();
                   action.onPress();
                 }}
-                accessibilityRole="button"
-              >
-                <Text style={[type.label, !action.destructive && { color: colors.onPrimary }]}>{action.label}</Text>
-              </Pressable>
+              />
             ) : null}
           </View>
         </View>
@@ -58,9 +49,4 @@ const styles = StyleSheet.create({
   },
   message: { color: colors.textMuted },
   buttons: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 16 },
-  button: { height: 40, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 8 },
-  outline: { borderWidth: 1, borderColor: colors.border },
-  primary: { backgroundColor: colors.primary },
-  destructive: { backgroundColor: colors.destructiveButton },
-  pressed: { opacity: 0.8 },
 });
