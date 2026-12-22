@@ -9,6 +9,7 @@ import { drizzle } from 'drizzle-orm/sqlite-proxy';
 
 import { createRepository } from '../src/data/repository';
 import { migrations } from '../src/data/schema';
+import { statusOf } from '../src/data/status';
 import { detectFormat, isProtectedMobi } from '../src/formats/detect';
 import { readEpub, resolvePath } from '../src/formats/epub';
 import { ImportError } from '../src/formats/errors';
@@ -294,4 +295,25 @@ test('tries the sample book again after a failure', async () => {
   await assert.rejects(addWelcomeBook(repository, async () => pick('w.epub', new Uint8Array(50)), add));
   await addWelcomeBook(repository, async () => pick('w.epub', makeEpub()), add);
   assert.equal((await repository.listBooks()).length, 1);
+});
+
+test('a finished mark wins over progress until the book is read again', async () => {
+  const { repository, files, pick } = setup();
+  const { bookIds: [id] } = await importBooks([pick('a.epub', makeEpub())], repository, files, neverInspect);
+  const status = async () => statusOf((await repository.getBook(id))!);
+  const read = (fraction: number) => repository.savePosition(id, { cfi: 'x', fraction, chapter: null });
+
+  assert.equal(await status(), 'unread');
+  await repository.setFinished(id, true);
+  assert.equal(await status(), 'finished');
+  await read(0.3);
+  assert.equal(await status(), 'finished');
+  await repository.setFinished(id, false);
+  assert.equal(await status(), 'reading');
+
+  await read(1);
+  assert.equal(await status(), 'reading');
+  await read(0.5);
+  await read(1);
+  assert.equal(await status(), 'finished');
 });

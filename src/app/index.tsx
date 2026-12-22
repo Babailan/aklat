@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { BookOpen, ChevronRight, FolderOpen, Plus, X } from 'lucide-react-native';
+import { BookOpen, FolderOpen, Plus, X } from 'lucide-react-native';
 import { useState } from 'react';
 import { FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,15 +7,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getRepository } from '../data/db';
 import { removeFile } from '../data/files';
 import type { LibraryBook } from '../data/repository';
+import { type ReadingStatus, statusOf } from '../data/status';
 import { type ImportState, useImport } from '../services/ImportProvider';
 import { useLibrary } from '../services/useLibrary';
 import { AlertDialog, type DialogContent } from '../ui/AlertDialog';
 import { BookCover } from '../ui/BookCover';
+import { BookSheet } from '../ui/BookSheet';
 import { Chips, ProgressBar } from '../ui/controls';
+import { OptionRow } from '../ui/OptionRow';
 import { Sheet } from '../ui/Sheet';
 import { colors, type } from '../ui/theme';
 
-type Filter = 'all' | 'reading' | 'unread' | 'finished';
+type Filter = 'all' | ReadingStatus;
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'reading', label: 'Reading' },
@@ -28,9 +31,10 @@ const HEADINGS: Record<Filter, string> = {
 const PADDING = 20;
 const GAP = 16;
 
-const statusOf = (book: LibraryBook): Exclude<Filter, 'all'> =>
-  book.fraction == null ? 'unread' : book.fraction >= 0.99 ? 'finished' : 'reading';
 const percent = (book: LibraryBook) => `${Math.round((book.fraction ?? 0) * 100)}%`;
+
+// iOS can't show another window while a sheet is still closing.
+const afterSheet = (action: () => void) => void setTimeout(action, Platform.OS === 'ios' ? 500 : 0);
 
 async function deleteBook(book: LibraryBook) {
   await (await getRepository()).deleteBook(book.id);
@@ -46,6 +50,8 @@ export default function LibraryScreen() {
   const { state, ready, pickAndImport, dismiss } = useImport();
   const [filter, setFilter] = useState<Filter>('all');
   const [adding, setAdding] = useState(false);
+  const [held, setHeld] = useState<LibraryBook | null>(null);
+  const [holding, setHolding] = useState(false);
   const [dialog, setDialog] = useState<DialogContent | null>(null);
 
   const columns = Math.max(3, Math.floor((width - PADDING * 2 + GAP) / (150 + GAP)));
@@ -72,13 +78,22 @@ export default function LibraryScreen() {
 
   const importFiles = () => {
     setAdding(false);
-    // iOS can't show the file picker while the sheet is still closing.
-    setTimeout(() => {
+    afterSheet(() => {
       pickAndImport().catch((e) => {
         console.warn(e);
         setDialog({ title: 'Couldn’t open the file picker', message: 'Try again in a moment.' });
       });
-    }, Platform.OS === 'ios' ? 500 : 0);
+    });
+  };
+
+  const markFinished = (book: LibraryBook, finished: boolean) => {
+    setHolding(false);
+    getRepository()
+      .then((repository) => repository.setFinished(book.id, finished))
+      .catch((e) => {
+        console.warn(e);
+        setDialog({ title: 'Couldn’t update the book', message: 'Try again in a moment.' });
+      });
   };
 
   if (error) return <Centered><Text style={[type.body, styles.center]}>{error}</Text></Centered>;
@@ -149,20 +164,23 @@ export default function LibraryScreen() {
           <Pressable
             style={{ width: cell, marginBottom: 24 }}
             onPress={() => open(item)}
-            onLongPress={() => confirmDelete(item)}
+            onLongPress={() => {
+              setHeld(item);
+              setHolding(true);
+            }}
             accessibilityRole="button"
-            accessibilityHint="Hold to remove this book"
+            accessibilityHint="Hold for more options"
           >
             <BookCover book={item} />
             <Text style={[type.label, styles.bookTitle]} numberOfLines={2}>{item.title}</Text>
             <View style={styles.row}>
               <Text style={[type.caption, styles.grow]} numberOfLines={1}>{item.author}</Text>
-              {item.fraction == null ? null : (
+              {statusOf(item) === 'unread' ? null : (
                 <Text style={type.caption}>{statusOf(item) === 'finished' ? 'Done' : percent(item)}</Text>
               )}
             </View>
-            {item.fraction == null ? null : (
-              <View style={styles.bookProgress}><ProgressBar value={statusOf(item) === 'finished' ? 1 : item.fraction} /></View>
+            {statusOf(item) === 'unread' ? null : (
+              <View style={styles.bookProgress}><ProgressBar value={statusOf(item) === 'finished' ? 1 : item.fraction ?? 0} /></View>
             )}
           </Pressable>
         )}
@@ -180,18 +198,25 @@ export default function LibraryScreen() {
 
       <Sheet visible={adding} title="Add books" subtitle="Books are copied into the app and stay on this device."
         onClose={() => setAdding(false)}>
-        <Pressable style={styles.option} onPress={importFiles} accessibilityRole="button">
-          <View style={styles.optionIcon}><FolderOpen size={18} color={colors.text} /></View>
-          <View style={styles.grow}>
-            <Text style={type.label}>Choose files</Text>
-            <Text style={type.caption}>EPUB, PDF, MOBI, AZW3, FB2 and CBZ</Text>
-          </View>
-          <ChevronRight size={16} color={colors.textMuted} />
-        </Pressable>
+        <OptionRow icon={FolderOpen} label="Choose files" detail="EPUB, PDF, MOBI, AZW3, FB2 and CBZ" onPress={importFiles} />
         <Text style={[type.caption, styles.note]}>
           Books with DRM (from Kindle or Adobe stores) can’t be opened.
         </Text>
       </Sheet>
+      <BookSheet
+        book={held}
+        visible={holding}
+        onClose={() => setHolding(false)}
+        onRead={(book) => {
+          setHolding(false);
+          open(book);
+        }}
+        onFinished={markFinished}
+        onRemove={(book) => {
+          setHolding(false);
+          afterSheet(() => confirmDelete(book));
+        }}
+      />
       <AlertDialog content={dialog} onClose={() => setDialog(null)} />
     </View>
   );
@@ -262,13 +287,6 @@ const styles = StyleSheet.create({
   status: {
     alignSelf: 'stretch', gap: 6, padding: 14, borderRadius: 10,
     borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card,
-  },
-  option: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 10,
-    borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card,
-  },
-  optionIcon: {
-    width: 36, height: 36, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.muted,
   },
   note: { marginTop: 14 },
 });

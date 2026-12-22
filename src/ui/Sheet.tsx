@@ -29,8 +29,8 @@ export function Sheet({ visible, title, subtitle, onClose, children }: Props) {
         <View style={styles.handle} />
         <View style={styles.header}>
           <View style={styles.titles}>
-            <Text style={type.heading}>{title}</Text>
-            {subtitle ? <Text style={type.caption}>{subtitle}</Text> : null}
+            <Text style={type.heading} numberOfLines={2}>{title}</Text>
+            {subtitle ? <Text style={type.caption} numberOfLines={2}>{subtitle}</Text> : null}
           </View>
           <Pressable onPress={onClose} hitSlop={14} accessibilityRole="button" accessibilityLabel="Close">
             <X size={18} color={colors.textMuted} />

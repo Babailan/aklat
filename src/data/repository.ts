@@ -1,8 +1,9 @@
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import type { SqliteRemoteResult } from 'drizzle-orm/sqlite-proxy';
 
 import { books, preferences, progress } from './schema';
+import { FINISHED_FROM } from './status';
 
 export type Database = BaseSQLiteDatabase<'async', SqliteRemoteResult>;
 export type NewBook = typeof books.$inferInsert;
@@ -30,6 +31,7 @@ export function createRepository(db: Database) {
         coverPath: books.coverPath,
         addedAt: books.addedAt,
         lastOpenedAt: books.lastOpenedAt,
+        finished: books.finished,
         cfi: progress.cfi,
         fraction: progress.fraction,
         chapter: progress.chapter,
@@ -65,12 +67,23 @@ export function createRepository(db: Database) {
       changed();
     },
 
+    async setFinished(id: string, finished: boolean) {
+      await db.update(books).set({ finished }).where(eq(books.id, id));
+      changed();
+    },
+
     async savePosition(bookId: string, position: Position, at = Date.now()) {
       const values = { ...position, updatedAt: at };
       await db
         .insert(progress)
         .values({ bookId, ...values })
         .onConflictDoUpdate({ target: progress.bookId, set: values });
+      // "Not finished" has done its work once they read an earlier part again, so
+      // reaching the end counts from here on.
+      if (position.fraction < FINISHED_FROM) {
+        await db.update(books).set({ finished: null })
+          .where(and(eq(books.id, bookId), eq(books.finished, false)));
+      }
       changed();
     },
 

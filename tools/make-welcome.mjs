@@ -30,7 +30,7 @@ const chapters = [
     </ul>
     <p>In PDFs and comics, pinch or double-tap to zoom.</p>
     <p>Books protected with DRM, such as most of those bought for a Kindle, can’t be opened.</p>
-    <p>To remove a book, this one too, hold your finger on its cover in the library.</p>`],
+    <p>Hold your finger on a cover in the library to mark the book as finished or to remove it. That works for this one too.</p>`],
   ['The Crow and the Pitcher', `
     <p class="note">A fable of Aesop, retold</p>
     <p>It had not rained for weeks, and the crow had flown all morning over dry streams and cracked fields. By noon it could think of nothing but water.</p>

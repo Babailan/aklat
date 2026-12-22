@@ -14,6 +14,8 @@ export const books = sqliteTable('books', {
   coverPath: text('cover_path'),
   addedAt: integer('added_at').notNull(),
   lastOpenedAt: integer('last_opened_at'),
+  /** Set by the reader. Null means it follows from the progress. */
+  finished: integer('finished', { mode: 'boolean' }),
 });
 
 export const progress = sqliteTable('progress', {
@@ -53,4 +55,5 @@ export const migrations = [
     updated_at INTEGER NOT NULL
   );
   CREATE TABLE preferences (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);`,
+  'ALTER TABLE books ADD COLUMN finished INTEGER',
 ];
