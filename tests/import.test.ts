@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
@@ -14,6 +15,7 @@ import { ImportError } from '../src/formats/errors';
 import { sourceOf } from '../src/formats/source';
 import { importBooks, type ImportFiles, type Inspect } from '../src/services/importer';
 import { deliver, fileFromLink, isShareLink, onIncoming } from '../src/services/incoming';
+import { addWelcomeBook } from '../src/services/welcome';
 import { makeComic, makeFb2, makeMobi, makePdf } from './book-fixtures';
 import { makeEpub } from './fixtures';
 
@@ -251,4 +253,45 @@ test('keeps books that arrive before the app is ready, in order', () => {
   deliver(file('while away'));
   onIncoming(([{ name }]) => seen.push(name))();
   assert.deepEqual(seen, ['early', 'later', 'while away']);
+});
+
+test('a new library starts with the sample book, once', async () => {
+  const { repository, files, pick } = setup();
+  const bytes = new Uint8Array(readFileSync('assets/books/welcome.epub'));
+  let loads = 0;
+  const start = () =>
+    addWelcomeBook(
+      repository,
+      async () => (loads++, pick('welcome.epub', bytes)),
+      (file) => importBooks([file], repository, files, neverInspect),
+    );
+
+  await start();
+  const [book] = await repository.listBooks();
+  assert.equal(book.title, 'Welcome to Aklat');
+  assert.equal(book.author, 'Aklat');
+  assert.ok(book.coverPath);
+
+  await repository.deleteBook(book.id);
+  await start();
+  assert.equal(loads, 1);
+  assert.deepEqual(await repository.listBooks(), []);
+});
+
+test('a library with books in it doesn’t get the sample book', async () => {
+  const { repository, files, pick } = setup();
+  const load = async () => assert.fail('loaded the sample book');
+  const add = async () => assert.fail('added the sample book');
+  const { bookIds } = await importBooks([pick('a.epub', makeEpub())], repository, files, neverInspect);
+  await addWelcomeBook(repository, load, add);
+  await repository.deleteBook(bookIds[0]);
+  await addWelcomeBook(repository, load, add);
+});
+
+test('tries the sample book again after a failure', async () => {
+  const { repository, files, pick } = setup();
+  const add = (file: { uri: string; name: string }) => importBooks([file], repository, files, neverInspect);
+  await assert.rejects(addWelcomeBook(repository, async () => pick('w.epub', new Uint8Array(50)), add));
+  await addWelcomeBook(repository, async () => pick('w.epub', makeEpub()), add);
+  assert.equal((await repository.listBooks()).length, 1);
 });

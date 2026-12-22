@@ -6,17 +6,25 @@ import { Platform } from 'react-native';
 import { getRepository } from '../data/db';
 import { fromBase64 } from '../data/base64';
 import * as files from '../data/files';
+import { welcomeFile } from '../data/welcomeFile';
 import { BookInspector, type Inspection } from '../engines/BookInspector';
 import { damagedError, ImportError } from '../formats/errors';
 import { type BookFile, importBooks, type ImportReport, type Inspect } from './importer';
 import { onIncoming } from './incoming';
+import { addWelcomeBook } from './welcome';
 
 export type ImportState =
   | { phase: 'idle' }
   | { phase: 'running'; current: number; total: number; name: string }
   | { phase: 'done'; report: ImportReport };
 
-type Importing = { state: ImportState; pickAndImport: () => Promise<void>; dismiss: () => void };
+type Importing = {
+  state: ImportState;
+  /** False while a new library is still getting its sample book. */
+  ready: boolean;
+  pickAndImport: () => Promise<void>;
+  dismiss: () => void;
+};
 const ImportContext = createContext<Importing | null>(null);
 
 export function useImport() {
@@ -28,6 +36,7 @@ export function useImport() {
 export function ImportProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [state, setState] = useState<ImportState>({ phase: 'idle' });
+  const [ready, setReady] = useState(false);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   // Another app can send a book while an import is still running; it waits its turn.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -73,6 +82,19 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     return job;
   }, [inspect]);
 
+  // First in the queue, before a book that another app opened Aklat with.
+  useEffect(() => {
+    queue.current = queue.current
+      .then(async () => {
+        const repository = await getRepository();
+        await addWelcomeBook(repository, welcomeFile, (file) =>
+          importBooks([file], repository, files, inspect),
+        );
+      })
+      .catch((error) => console.warn('Could not add the sample book', error))
+      .finally(() => setReady(true));
+  }, [inspect]);
+
   const pickAndImport = useCallback(async () => {
     // Android often reports downloaded books as plain binary, so every type is
     // allowed here and the importer checks the contents.
@@ -102,7 +124,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     [router, run, dismiss],
   );
 
-  const value = useMemo(() => ({ state, pickAndImport, dismiss }), [state, pickAndImport, dismiss]);
+  const value = useMemo(() => ({ state, ready, pickAndImport, dismiss }), [state, ready, pickAndImport, dismiss]);
   return (
     <ImportContext value={value}>
       {children}

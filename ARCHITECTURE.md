@@ -199,6 +199,7 @@ sequenceDiagram
 - Files are **copied** into app storage, because links to files in other apps don't stay valid.
 - **MD5 from `expo-file-system`** is computed natively, so big files don't block the JS thread. It's used only to spot duplicates.
 - Each file succeeds or fails on its own, with a clear message.
+- A new library gets the sample book `assets/books/welcome.epub` through the same importer, once. Removing it is final.
 - The copy is made natively, so an import never holds a big file in memory. Only EPUBs are read whole.
 
 ### 4.6 Reader screen (mobile specifics)
@@ -333,7 +334,7 @@ Files ending in `.web.ts(x)` only serve the browser preview used in development.
 
 1. **M1 — EPUB reader core (runs in Expo Go) — built, tested on the Android emulator:** Expo project, reader-web bundle with foliate-js, document picker import of EPUB, library grid with covers, reader with page turns, TOC, saved progress, themes and font size.
 2. **M2 — Open with / Share** on Android and iOS — built. Tested on the Android emulator with a standalone build; the iOS side is configured but untested.
-3. **M3 — More formats — built:** PDF, MOBI/AZW3, FB2 (also zipped) and CBZ. Tested in a phone-sized browser. AZW3 is untested.
+3. **M3 — More formats — built:** PDF, MOBI/AZW3, FB2 (also zipped) and CBZ. Tested on the Android emulator. AZW3 and iOS are untested.
 4. **M4 — Annotations:** bookmarks, highlights, notes, in-book search.
 5. **M5 — Library polish:** sort/filter/search, collections, delete, storage view.
 6. **M6 — Google sign-in + Drive sync:** sign-in, book backup to Drive, progress/annotation sync, cloud-only books, Settings sync section.

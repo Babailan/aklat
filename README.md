@@ -4,7 +4,7 @@ A mobile app for reading your own ebooks, built with React Native and Expo. See 
 
 **Works today (milestones 1 to 3):**
 - **Formats:** EPUB, PDF, MOBI, AZW3, FB2 and CBZ comics. Books with DRM or a password can't be opened.
-- **Library:** covers, progress and filters.
+- **Library:** covers, progress and filters. A new library starts with a short sample book.
 - **Reader:** page or scroll layout, contents, themes, fonts, text size, and zoom for PDFs and comics. Your place is saved in every book.
 - **From other apps:** open or share a book into Aklat. Expo Go can't receive files, so this needs a standalone build.
 
@@ -39,6 +39,8 @@ npx tsx tests/make-sample.ts   # writes sample books to tests/out
 | `src/data` | Database and file storage |
 | `src/engines` | The reader frame and its messages |
 | `reader-web` | The two pages inside the reader: text books (foliate-js), and PDFs and comics (PDF.js) |
+
+`tools/make-welcome.mjs` makes the sample book in `assets/books`.
 
 After changing `reader-web`, run `npm run build:reader`. It also runs on `npm install`.
 

@@ -43,7 +43,7 @@ export default function LibraryScreen() {
   const { width } = useWindowDimensions();
   const router = useRouter();
   const { books, error } = useLibrary();
-  const { state, pickAndImport, dismiss } = useImport();
+  const { state, ready, pickAndImport, dismiss } = useImport();
   const [filter, setFilter] = useState<Filter>('all');
   const [adding, setAdding] = useState(false);
   const [dialog, setDialog] = useState<DialogContent | null>(null);
@@ -82,7 +82,7 @@ export default function LibraryScreen() {
   };
 
   if (error) return <Centered><Text style={[type.body, styles.center]}>{error}</Text></Centered>;
-  if (!books) return <Centered />;
+  if (!books || (!ready && !books.length)) return <Centered />;
 
   return (
     <View style={styles.screen}>

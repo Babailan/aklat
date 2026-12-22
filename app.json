@@ -341,7 +341,8 @@
             ]
           }
         }
-      ]
+      ],
+      "expo-asset"
     ],
     "scheme": "aklat",
     "backgroundColor": "#09090B"
