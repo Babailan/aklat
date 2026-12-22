@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 
 import { getRepository } from '../data/db';
-import type { LibraryBook } from '../data/repository';
+import type { Collection, LibraryBook } from '../data/repository';
 
-/** The library, kept current as books are added, read or removed. Null while loading. */
+/** The books and collections, kept current as books are added, read or removed. Null while loading. */
 export function useLibrary() {
   const [books, setBooks] = useState<LibraryBook[] | null>(null);
+  const [collections, setCollections] = useState<Collection[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -16,8 +17,10 @@ export function useLibrary() {
       let latest = 0;
       const load = async () => {
         const request = ++latest;
-        const next = await repository.listBooks();
-        if (active && request === latest) setBooks(next);
+        const [nextBooks, nextCollections] = await Promise.all([repository.listBooks(), repository.listCollections()]);
+        if (!active || request !== latest) return;
+        setBooks(nextBooks);
+        setCollections(nextCollections);
       };
       await load();
       if (active) unsubscribe = repository.subscribe(() => void load().catch(console.warn));
@@ -31,5 +34,5 @@ export function useLibrary() {
     };
   }, []);
 
-  return { books, error };
+  return { books, collections, error };
 }

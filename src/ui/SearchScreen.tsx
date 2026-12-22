@@ -1,9 +1,9 @@
-import { ChevronLeft, X } from 'lucide-react-native';
 import { type ComponentRef, useRef, useState } from 'react';
-import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Modal, Pressable, StyleSheet, Text, type TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { SearchedEvent, SearchHit, TocItem } from '../engines/bridge';
+import { SearchBar } from './SearchBar';
 import { colors, type } from './theme';
 
 export type SearchResults = Omit<SearchedEvent, 'type'>;
@@ -39,36 +39,15 @@ export function SearchScreen({ visible, chapters, results, onSearch, onSelect, o
       }}
     >
       <View style={[styles.screen, { paddingTop: insets.top + 6 }]}>
-        <View style={styles.top}>
-          <Pressable style={styles.icon} onPress={onClose} accessibilityRole="button" accessibilityLabel="Back to book">
-            <ChevronLeft size={20} color={colors.text} />
-          </Pressable>
-          <TextInput
-            ref={input}
-            style={[type.body, styles.input]}
-            value={query}
-            onChangeText={setQuery}
-            onSubmitEditing={() => query.trim() && onSearch(query.trim())}
-            returnKeyType="search"
-            autoCorrect={false}
-            placeholder="Search in this book"
-            placeholderTextColor={colors.textMuted}
-            accessibilityLabel="Search in this book"
-          />
-          {query ? (
-            <Pressable
-              style={styles.icon}
-              onPress={() => {
-                setQuery('');
-                input.current?.focus();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Clear"
-            >
-              <X size={18} color={colors.textMuted} />
-            </Pressable>
-          ) : null}
-        </View>
+        <SearchBar
+          ref={input}
+          value={query}
+          onChange={setQuery}
+          onSubmit={() => query.trim() && onSearch(query.trim())}
+          placeholder="Search in this book"
+          backLabel="Back to book"
+          onBack={onClose}
+        />
         <FlatList
           data={results?.hits}
           keyExtractor={(_, index) => String(index)}
@@ -104,12 +83,6 @@ function statusOf({ hits, progress, done, limited, hasText }: SearchResults) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  top: {
-    flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingBottom: 10,
-    borderBottomWidth: 1, borderBottomColor: colors.border,
-  },
-  icon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  input: { flex: 1, height: 44, paddingVertical: 0 },
   status: { paddingVertical: 12 },
   hit: { gap: 4, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
 });

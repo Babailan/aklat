@@ -306,7 +306,7 @@ sync_state   key (PK), value     -- drive page token, last sync time, account id
 ```
 
 Indexes: `books.hash`, `books.title`, `books.last_opened_at`, `annotations.book_id`.
-Migrations are a hand-written, append-only list in `src/data/schema.ts`, run at startup. So far there are `books`, `progress`, `annotations` and `preferences`; the other tables and columns come with their milestones. `books.id` is the file's MD5, so there is no separate hash column.
+Migrations are a hand-written, append-only list in `src/data/schema.ts`, run at startup. So far there are `books`, `progress`, `annotations`, `collections`, `collection_books` and `preferences`; the other tables and columns come with their milestones. `books.id` is the file's MD5, so there is no separate hash column.
 
 ---
 
@@ -315,9 +315,9 @@ Migrations are a hand-written, append-only list in `src/data/schema.ts`, run at 
 ```
 aklat/
   src/
-    app/                     Screens: _layout, index (Library), reader/[id]; +native-intent (files from other apps)
+    app/                     Screens: _layout, index (Library), storage, reader/[id]; +native-intent (files from other apps)
     ui/                      Theme, sheets, slider, book cover
-    services/                importer, ImportProvider, incoming, useLibrary, dictionary, wordForms, useAnnotations, usePositionSaver, useReaderSettings
+    services/                importer, ImportProvider, incoming, useLibrary, shelf (sorting and searching the library), removeBook, dictionary, wordForms, useAnnotations, usePositionSaver, useReaderSettings
     formats/                 detect.ts, epub.ts, source.ts
     data/                    schema.ts, repository.ts, position.ts, status.ts, db.ts, dictionary.ts, files.ts
     engines/                 bridge.ts, ReaderFrame.tsx, BookInspector.tsx, answer.ts, generated/ (built reader pages)
@@ -346,7 +346,7 @@ Files ending in `.web.ts(x)` only serve the browser preview used in development.
 2. **M2 — Open with / Share** on Android and iOS — built. Tested on the Android emulator with a standalone build; the iOS side is configured but untested.
 3. **M3 — More formats — built:** PDF, MOBI/AZW3, FB2 (also zipped) and CBZ. Tested on the Android emulator. AZW3 and iOS are untested.
 4. **M4 — Annotations — built:** bookmarks in every format, highlights and notes in text books, search in text books and PDFs. Tested on the Android emulator; iOS is untested. PDFs with real text got selection, highlights and notes after it: `reader-web/pdf-text.js` lays invisible text from PDF.js over each page. Scans have no text to select. An offline English dictionary was added after it.
-5. **M5 — Library polish:** sort/filter/search, collections, delete, storage view.
+5. **M5 — Library polish — built:** sorting, search by title or author, collections (a book can be in several), and a storage page with each book's size. iOS is untested.
 6. **M6 — Google sign-in + Drive sync:** sign-in, book backup to Drive, progress/annotation sync, cloud-only books, Settings sync section.
 7. **M7 — Release:** Google OAuth consent screen + verification, EAS Build for Play Store and App Store, icons, splash screen.
 8. **Later:** text-to-speech, dictionaries in other languages, OPDS catalogs.

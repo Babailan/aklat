@@ -67,6 +67,9 @@ export function discardPicked(asset: BookFile) {
 
 export const saveCover = (name: string, bytes: Uint8Array) => write('covers', name, bytes);
 
+/** Null if the device doesn't say. */
+export const freeSpace = (): number | null => Paths.availableDiskSpace || null;
+
 export const fileUri = (path: string) => inDocuments(path).uri;
 
 export function removeFile(path: string) {

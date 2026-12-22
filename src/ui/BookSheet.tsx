@@ -1,7 +1,7 @@
-import { BookOpen, CircleCheck, Trash2, Undo2 } from 'lucide-react-native';
+import { BookOpen, CircleCheck, Library, Trash2, Undo2 } from 'lucide-react-native';
 import { StyleSheet, View } from 'react-native';
 
-import type { LibraryBook } from '../data/repository';
+import type { Collection, LibraryBook } from '../data/repository';
 import { type ReadingStatus, statusOf } from '../data/status';
 import { OptionRow } from './OptionRow';
 import { Sheet } from './Sheet';
@@ -13,21 +13,24 @@ const READ: Record<ReadingStatus, string> = {
 type Props = {
   /** Stays set while the sheet slides away. */
   book: LibraryBook | null;
+  collections: Collection[];
   visible: boolean;
   onClose: () => void;
   onRead: (book: LibraryBook) => void;
   onFinished: (book: LibraryBook, finished: boolean) => void;
+  onCollections: () => void;
   onRemove: (book: LibraryBook) => void;
 };
 
 /** What can be done with a book, shown when its cover is held. */
-export function BookSheet({ book, visible, onClose, onRead, onFinished, onRemove }: Props) {
+export function BookSheet({ book, collections, visible, onClose, onRead, onFinished, onCollections, onRemove }: Props) {
   if (!book) return null;
   const status = statusOf(book);
   const finished = status === 'finished';
   const place = status === 'reading'
     ? [book.chapter, `${Math.round((book.fraction ?? 0) * 100)}%`].filter(Boolean).join(' · ')
     : undefined;
+  const shelves = collections.filter(({ bookIds }) => bookIds.includes(book.id)).map(({ name }) => name).join(', ');
   return (
     <Sheet visible={visible} title={book.title} subtitle={book.author ?? undefined} onClose={onClose}>
       <View style={styles.options}>
@@ -37,6 +40,7 @@ export function BookSheet({ book, visible, onClose, onRead, onFinished, onRemove
           label={finished ? 'Mark as not finished' : 'Mark as finished'}
           onPress={() => onFinished(book, !finished)}
         />
+        <OptionRow icon={Library} label="Collections" detail={shelves || 'Not in a collection'} onPress={onCollections} />
         <OptionRow icon={Trash2} label="Remove from library" destructive onPress={() => onRemove(book)} />
       </View>
     </Sheet>

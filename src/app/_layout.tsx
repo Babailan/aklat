@@ -35,6 +35,7 @@ export default function RootLayout() {
       <ImportProvider>
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
           <Stack.Screen name="index" />
+          <Stack.Screen name="storage" />
           {/* Swiping back would fight with swiping pages. */}
           <Stack.Screen name="reader/[id]" options={{ gestureEnabled: false, animation: 'fade' }} />
         </Stack>

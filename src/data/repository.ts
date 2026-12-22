@@ -3,7 +3,7 @@ import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import type { SqliteRemoteResult } from 'drizzle-orm/sqlite-proxy';
 
 import { comparePositions } from './position';
-import { annotations, books, preferences, progress } from './schema';
+import { annotations, books, collectionBooks, collections, preferences, progress } from './schema';
 import { FINISHED_FROM } from './status';
 
 export type Database = BaseSQLiteDatabase<'async', SqliteRemoteResult>;
@@ -17,6 +17,9 @@ export type LibraryBook = typeof books.$inferSelect & {
   fraction: number | null;
   chapter: string | null;
 };
+
+/** A shelf the reader made. A book can be in any number of them. */
+export type Collection = { id: string; name: string; bookIds: string[] };
 
 export function createRepository(db: Database) {
   const listeners = new Set<() => void>();
@@ -88,6 +91,49 @@ export function createRepository(db: Database) {
         await db.update(books).set({ finished: null })
           .where(and(eq(books.id, bookId), eq(books.finished, false)));
       }
+      changed();
+    },
+
+    async listCollections(): Promise<Collection[]> {
+      const rows = await db
+        .select({ id: collections.id, name: collections.name, bookId: collectionBooks.bookId })
+        .from(collections)
+        .leftJoin(collectionBooks, eq(collectionBooks.collectionId, collections.id))
+        .orderBy(sql`${collections.name} COLLATE NOCASE`, collections.id);
+      const found = new Map<string, Collection>();
+      for (const { id, name, bookId } of rows) {
+        const collection = found.get(id) ?? { id, name, bookIds: [] };
+        if (bookId) collection.bookIds.push(bookId);
+        found.set(id, collection);
+      }
+      return [...found.values()];
+    },
+
+    /** Returns the new collection's id. */
+    async addCollection(name: string, at = Date.now()): Promise<string> {
+      const [{ id }] = await db.insert(collections).values({ name, updatedAt: at }).returning({ id: collections.id });
+      changed();
+      return id;
+    },
+
+    async renameCollection(id: string, name: string, at = Date.now()) {
+      await db.update(collections).set({ name, updatedAt: at }).where(eq(collections.id, id));
+      changed();
+    },
+
+    /** The books in it stay in the library. */
+    async deleteCollection(id: string) {
+      await db.delete(collections).where(eq(collections.id, id));
+      changed();
+    },
+
+    async setInCollection(collectionId: string, bookId: string, included: boolean, at = Date.now()) {
+      if (included) await db.insert(collectionBooks).values({ collectionId, bookId }).onConflictDoNothing();
+      else {
+        await db.delete(collectionBooks)
+          .where(and(eq(collectionBooks.collectionId, collectionId), eq(collectionBooks.bookId, bookId)));
+      }
+      await db.update(collections).set({ updatedAt: at }).where(eq(collections.id, collectionId));
       changed();
     },
 

@@ -26,6 +26,8 @@ export async function stage(asset: BookFile): Promise<StagedFile> {
 export function discardPicked(_asset: BookFile) {}
 export const saveCover = (name: string, bytes: Uint8Array) => write(`covers/${name}`, bytes);
 
+export const freeSpace = (): number | null => null;
+
 export function fileUri(path: string) {
   const bytes = files.get(path);
   if (bytes && !urls.has(path)) urls.set(path, URL.createObjectURL(new Blob([bytes])));

@@ -1,6 +1,6 @@
 import type { BookFormat } from '../formats/detect';
 import { sql } from 'drizzle-orm';
-import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const books = sqliteTable('books', {
   /** MD5 of the file, so the same book can't be added twice. */
@@ -48,6 +48,18 @@ export const annotations = sqliteTable('annotations', {
   updatedAt: integer('updated_at').notNull(),
 });
 
+export const collections = sqliteTable('collections', {
+  /** Random, like an annotation's. */
+  id: text('id').primaryKey().default(sql`(lower(hex(randomblob(16))))`),
+  name: text('name').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const collectionBooks = sqliteTable('collection_books', {
+  collectionId: text('collection_id').notNull().references(() => collections.id, { onDelete: 'cascade' }),
+  bookId: text('book_id').notNull().references(() => books.id, { onDelete: 'cascade' }),
+}, (table) => [primaryKey({ columns: [table.collectionId, table.bookId] })]);
+
 export const preferences = sqliteTable('preferences', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
@@ -89,4 +101,15 @@ export const migrations = [
     updated_at INTEGER NOT NULL
   );
   CREATE INDEX annotations_book ON annotations (book_id);`,
+  `CREATE TABLE collections (
+    id TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    name TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE collection_books (
+    collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    PRIMARY KEY (collection_id, book_id)
+  );
+  CREATE INDEX collection_books_book ON collection_books (book_id);`,
 ];

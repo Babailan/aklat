@@ -17,6 +17,7 @@ import { ImportError } from '../src/formats/errors';
 import { sourceOf } from '../src/formats/source';
 import { importBooks, type ImportFiles, type Inspect } from '../src/services/importer';
 import { canDefine, lookUp } from '../src/services/dictionary';
+import { formatSize, searchBooks, sortBooks } from '../src/services/shelf';
 import { webSearchUrl } from '../src/services/webSearch';
 import { deliver, fileFromLink, isShareLink, onIncoming } from '../src/services/incoming';
 import { addWelcomeBook } from '../src/services/welcome';
@@ -394,4 +395,53 @@ test('web searches carry the selected text', () => {
   assert.equal(webSearchUrl(' salt &\n pepper '), 'https://www.google.com/search?q=salt%20%26%20pepper');
   assert.equal(webSearchUrl('гавань'), `https://www.google.com/search?q=${encodeURIComponent('гавань')}`);
   assert.doesNotThrow(() => webSearchUrl('😀'.repeat(300)));
+});
+
+test('collections hold books, and removing either leaves the other', async () => {
+  const { repository, files, pick } = setup();
+  const picked = ['A', 'B'].map((title) => pick(`${title}.epub`, makeEpub({ title })));
+  const { bookIds: [a, b] } = await importBooks(picked, repository, files, neverInspect);
+  let changes = 0;
+  repository.subscribe(() => changes++);
+
+  const school = await repository.addCollection('school');
+  const empty = await repository.addCollection('Art');
+  await repository.setInCollection(school, a, true);
+  await repository.setInCollection(school, a, true);
+  await repository.setInCollection(school, b, true);
+  const list = async () => (await repository.listCollections()).map(({ name, bookIds }) => [name, bookIds.toSorted()]);
+  assert.deepEqual(await list(), [['Art', []], ['school', [a, b].toSorted()]]);
+
+  await repository.setInCollection(school, b, false);
+  await repository.renameCollection(school, 'Class');
+  await repository.deleteCollection(empty);
+  assert.deepEqual(await list(), [['Class', [a]]]);
+  await repository.deleteBook(a);
+  assert.deepEqual(await list(), [['Class', []]]);
+  await repository.deleteCollection(school);
+  assert.deepEqual((await repository.listBooks()).map(({ id }) => id), [b]);
+  assert.equal(changes, 10);
+});
+
+test('the library sorts and searches', () => {
+  const book = (title: string, author: string | null, addedAt: number, lastOpenedAt: number | null = null) =>
+    ({ title, author, addedAt, lastOpenedAt }) as Parameters<typeof sortBooks>[0][number];
+  const books = [
+    book('Volume 10', 'Émile Zola', 1, 9), book('volume 2', 'ada finch', 2), book('Émigré', null, 3), book('Zebra', 'Ada Finch', 4),
+  ];
+  const titles = (list: typeof books) => list.map(({ title }) => title);
+  assert.deepEqual(titles(sortBooks(books, 'recent')), ['Volume 10', 'Zebra', 'Émigré', 'volume 2']);
+  assert.deepEqual(titles(sortBooks(books, 'added')), ['Zebra', 'Émigré', 'volume 2', 'Volume 10']);
+  assert.deepEqual(titles(sortBooks(books, 'title')), ['Émigré', 'volume 2', 'Volume 10', 'Zebra']);
+  assert.deepEqual(titles(sortBooks(books, 'author')), ['volume 2', 'Zebra', 'Volume 10', 'Émigré']);
+
+  assert.deepEqual(titles(searchBooks(books, ' EMI ')), ['Volume 10', 'Émigré']);
+  assert.deepEqual(titles(searchBooks(books, 'finch vol')), ['volume 2']);
+  assert.deepEqual(searchBooks(books, '  '), []);
+  assert.deepEqual(searchBooks(books, 'whale'), []);
+});
+
+test('sizes read like the phone shows them', () => {
+  const sizes = [0, 999, 1000, 45_600, 999_600, 3_440_000, 99_960_000, 12_300_000_000];
+  assert.deepEqual(sizes.map(formatSize), ['0 B', '999 B', '1 KB', '46 KB', '1.0 MB', '3.4 MB', '100 MB', '12 GB']);
 });

@@ -1,76 +1,132 @@
 import { useRouter } from 'expo-router';
-import { BookOpen, FolderOpen, Plus, X } from 'lucide-react-native';
-import { useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import {
+  ArrowDownAZ, BookOpen, CalendarPlus, ChevronDown, Clock, Ellipsis, FolderOpen, HardDrive, type LucideIcon,
+  Pencil, Plus, Search, Trash2, UserRound, X,
+} from 'lucide-react-native';
+import { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BackHandler, FlatList, Pressable, ScrollView, StyleSheet, Text, type TextInput, useWindowDimensions, View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getRepository } from '../data/db';
-import { removeFile } from '../data/files';
-import type { LibraryBook } from '../data/repository';
+import type { Collection, LibraryBook, Repository } from '../data/repository';
 import { type ReadingStatus, statusOf } from '../data/status';
 import { type ImportState, useImport } from '../services/ImportProvider';
+import { confirmRemoval } from '../services/removeBook';
+import { type LibrarySort, searchBooks, sortBooks } from '../services/shelf';
 import { useLibrary } from '../services/useLibrary';
+import { useLibrarySort } from '../services/useLibrarySort';
 import { AlertDialog, type DialogContent } from '../ui/AlertDialog';
 import { BookCover } from '../ui/BookCover';
 import { BookSheet } from '../ui/BookSheet';
+import { CollectionsSheet, countOf } from '../ui/CollectionsSheet';
 import { Chips, ProgressBar } from '../ui/controls';
 import { OptionRow } from '../ui/OptionRow';
+import { SearchBar } from '../ui/SearchBar';
 import { afterSheet, Sheet } from '../ui/Sheet';
+import { TextDialog } from '../ui/TextDialog';
 import { colors, type } from '../ui/theme';
 
-type Filter = 'all' | ReadingStatus;
+/** Which books are shown: by how far they are read, or one collection. */
+type Filter = 'all' | ReadingStatus | `collection:${string}`;
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'reading', label: 'Reading' },
   { key: 'unread', label: 'Unread' },
   { key: 'finished', label: 'Finished' },
 ];
-const HEADINGS: Record<Filter, string> = {
-  all: 'All books', reading: 'Reading', unread: 'Unread', finished: 'Finished',
-};
+const SORTS: { key: LibrarySort; label: string; icon: LucideIcon }[] = [
+  { key: 'recent', label: 'Recently read', icon: Clock },
+  { key: 'added', label: 'Recently added', icon: CalendarPlus },
+  { key: 'title', label: 'Title', icon: ArrowDownAZ },
+  { key: 'author', label: 'Author', icon: UserRound },
+];
+const inCollection = (id: string): Filter => `collection:${id}`;
 const PADDING = 20;
 const GAP = 16;
 
 const percent = (book: LibraryBook) => `${Math.round((book.fraction ?? 0) * 100)}%`;
 
-async function deleteBook(book: LibraryBook) {
-  await (await getRepository()).deleteBook(book.id);
-  removeFile(book.filePath);
-  if (book.coverPath) removeFile(book.coverPath);
-}
+/** A collection being named. A new one can start with the book it was made for. */
+type Naming = { collection?: Collection; book?: LibraryBook };
 
 export default function LibraryScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const router = useRouter();
-  const { books, error } = useLibrary();
+  const { books, collections, error } = useLibrary();
+  const [sort, setSort] = useLibrarySort();
   const { state, ready, pickAndImport, dismiss } = useImport();
   const [filter, setFilter] = useState<Filter>('all');
   const [adding, setAdding] = useState(false);
   const [held, setHeld] = useState<LibraryBook | null>(null);
   const [holding, setHolding] = useState(false);
+  const [sorting, setSorting] = useState(false);
+  const [shelving, setShelving] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [naming, setNaming] = useState<Naming | null>(null);
+  /** Null while the library isn't being searched. */
+  const [query, setQuery] = useState<string | null>(null);
+  const searchInput = useRef<ComponentRef<typeof TextInput>>(null);
   const [dialog, setDialog] = useState<DialogContent | null>(null);
 
   const columns = Math.max(3, Math.floor((width - PADDING * 2 + GAP) / (150 + GAP)));
   const cell = Math.floor((width - PADDING * 2 - GAP * (columns - 1)) / columns);
   const open = (book: LibraryBook) => router.push({ pathname: '/reader/[id]', params: { id: book.id } });
   const current = books?.find((book) => statusOf(book) === 'reading' && book.lastOpenedAt);
-  const shown = books?.filter((book) => filter === 'all' || statusOf(book) === filter);
+  const searching = query != null;
+  const collection = collections.find(({ id }) => filter === inCollection(id));
+  const sorted = useMemo(() => sortBooks(books ?? [], sort), [books, sort]);
+  const shown = useMemo(() => {
+    if (query != null) return searchBooks(sorted, query);
+    if (collection) return sorted.filter(({ id }) => collection.bookIds.includes(id));
+    // Also what's left when a collection is gone.
+    if (filter === 'all' || filter.startsWith('collection:')) return sorted;
+    return sorted.filter((book) => statusOf(book) === filter);
+  }, [sorted, query, collection, filter]);
+  const status = FILTERS.find(({ key }) => key === filter && key !== 'all');
+  const heading = collection?.name ?? status?.label ?? 'All books';
   const busy = state.phase === 'running';
 
-  const confirmDelete = (book: LibraryBook) =>
+  // Back leaves the search before it leaves the app.
+  useEffect(() => {
+    if (!searching) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      setQuery(null);
+      return true;
+    });
+    return () => back.remove();
+  }, [searching]);
+
+  const change = (edit: (repository: Repository) => Promise<unknown>) =>
+    getRepository().then(edit).catch((e) => {
+      console.warn(e);
+      setDialog({ title: 'Couldn’t save the change', message: 'Try again in a moment.' });
+    });
+
+  const saveName = ({ collection: renamed, book }: Naming, name: string) => {
+    setNaming(null);
+    change(async (repository) => {
+      if (renamed) return repository.renameCollection(renamed.id, name);
+      const id = await repository.addCollection(name);
+      if (book) await repository.setInCollection(id, book.id, true);
+      else setFilter(inCollection(id));
+    });
+  };
+
+  const checkName = (name: string) => {
+    if (!name) return 'Give the collection a name.';
+    const same = collections.some((other) =>
+      other.id !== naming?.collection?.id && other.name.toLowerCase() === name.toLowerCase());
+    return same ? 'You already have a collection with this name.' : null;
+  };
+
+  const confirmDeleteCollection = ({ id, name }: Collection) =>
     setDialog({
-      title: `Remove “${book.title}”?`,
-      message: 'This deletes the copy in Aklat and your place in it. The original file isn’t touched.',
-      action: {
-        label: 'Remove',
-        destructive: true,
-        onPress: () =>
-          deleteBook(book).catch((e) => {
-            console.warn(e);
-            setDialog({ title: 'Couldn’t remove the book', message: 'Try again in a moment.' });
-          }),
-      },
+      title: `Delete “${name}”?`,
+      message: 'Its books stay in your library.',
+      action: { label: 'Delete', destructive: true, onPress: () => change((repository) => repository.deleteCollection(id)) },
     });
 
   const importFiles = () => {
@@ -85,34 +141,59 @@ export default function LibraryScreen() {
 
   const markFinished = (book: LibraryBook, finished: boolean) => {
     setHolding(false);
-    getRepository()
-      .then((repository) => repository.setFinished(book.id, finished))
-      .catch((e) => {
-        console.warn(e);
-        setDialog({ title: 'Couldn’t update the book', message: 'Try again in a moment.' });
-      });
+    change((repository) => repository.setFinished(book.id, finished));
   };
 
   if (error) return <Centered><Text style={[type.body, styles.center]}>{error}</Text></Centered>;
   if (!books || (!ready && !books.length)) return <Centered />;
 
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, searching && { paddingTop: insets.top + 6 }]}>
+      {searching ? (
+        <SearchBar
+          ref={searchInput}
+          value={query}
+          onChange={setQuery}
+          placeholder="Search by title or author"
+          autoFocus
+          backLabel="Back to library"
+          onBack={() => setQuery(null)}
+        />
+      ) : null}
       <FlatList
-        key={columns}
+        // A new list for the search, so that both start at the top.
+        key={`${columns}${searching}`}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         data={shown}
         numColumns={columns}
         keyExtractor={(book) => book.id}
         columnWrapperStyle={{ gap: GAP }}
         contentContainerStyle={{
-          paddingTop: insets.top + 20, paddingHorizontal: PADDING, paddingBottom: insets.bottom + 110, flexGrow: 1,
+          paddingTop: searching ? 0 : insets.top + 20, paddingHorizontal: PADDING, paddingBottom: insets.bottom + 110, flexGrow: 1,
         }}
-        ListHeaderComponent={
+        ListHeaderComponent={searching ? (
+          <Text style={[type.caption, styles.results]} accessibilityLiveRegion="polite">
+            {!query.trim() ? 'Searches your whole library' : shown.length ? countOf(shown.length) : 'No books found'}
+          </Text>
+        ) : (
           <View>
-            <Text style={type.display} accessibilityRole="header">Library</Text>
-            <Text style={type.caption}>
-              {books.length === 1 ? '1 book' : `${books.length} books`} · On this device
-            </Text>
+            <View style={styles.row}>
+              <View style={styles.grow}>
+                <Text style={type.display} accessibilityRole="header">Library</Text>
+                <Text style={type.caption}>{countOf(books.length)} · On this device</Text>
+              </View>
+              {books.length ? (
+                <Pressable style={styles.icon} onPress={() => setQuery('')} accessibilityRole="button"
+                  accessibilityLabel="Search your library">
+                  <Search size={20} color={colors.text} />
+                </Pressable>
+              ) : null}
+              <Pressable style={styles.icon} onPress={() => router.push('/storage')} accessibilityRole="button"
+                accessibilityLabel="Storage">
+                <HardDrive size={20} color={colors.text} />
+              </Pressable>
+            </View>
             {current ? (
               <>
                 <Text style={[type.caption, styles.section]}>Continue reading</Text>
@@ -135,18 +216,44 @@ export default function LibraryScreen() {
             ) : null}
             {books.length ? (
               <>
-                <View style={styles.filters}><Chips options={FILTERS} value={filter} onChange={setFilter} /></View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filters}
+                  contentContainerStyle={styles.filterRow}>
+                  <Chips<Filter>
+                    options={[...FILTERS, ...collections.map(({ id, name }) => ({ key: inCollection(id), label: name }))]}
+                    value={collection || status ? filter : 'all'}
+                    onChange={setFilter}
+                  />
+                  <Pressable style={styles.newCollection} onPress={() => setNaming({})} accessibilityRole="button"
+                    accessibilityLabel="New collection">
+                    <Plus size={14} color={colors.textMuted} />
+                    <Text style={[type.label, styles.newLabel]}>Collection</Text>
+                  </Pressable>
+                </ScrollView>
                 <View style={[styles.row, styles.listHeading]}>
-                  <Text style={[type.heading, styles.grow]}>{HEADINGS[filter]}</Text>
-                  <Text style={type.caption}>Recently read</Text>
+                  <Text style={[type.heading, styles.grow]} numberOfLines={1}>{heading}</Text>
+                  {collection ? (
+                    <Pressable style={styles.icon} onPress={() => setEditing(true)} accessibilityRole="button"
+                      accessibilityLabel={`Edit ${collection.name}`}>
+                      <Ellipsis size={18} color={colors.textMuted} />
+                    </Pressable>
+                  ) : null}
+                  <Pressable style={styles.sort} onPress={() => setSorting(true)} hitSlop={8} accessibilityRole="button"
+                    accessibilityHint="Changes the order">
+                    <Text style={type.caption}>{SORTS.find(({ key }) => key === sort)?.label}</Text>
+                    <ChevronDown size={14} color={colors.textMuted} />
+                  </Pressable>
                 </View>
               </>
             ) : null}
           </View>
-        }
+        )}
         ListEmptyComponent={
-          books.length ? (
-            <Text style={[type.body, styles.nothing]}>No books here yet.</Text>
+          searching ? undefined : books.length ? (
+            <Text style={[type.body, styles.nothing]}>
+              {collection
+                ? 'This collection is empty. To add a book, hold its cover in your library and choose Collections.'
+                : 'No books here yet.'}
+            </Text>
           ) : (
             <View style={styles.empty}>
               <BookOpen size={32} color={colors.textMuted} strokeWidth={1.5} />
@@ -185,7 +292,7 @@ export default function LibraryScreen() {
 
       <View style={[styles.bottom, { bottom: insets.bottom + 20 }]} pointerEvents="box-none">
         <ImportStatus state={state} onDismiss={dismiss} />
-        {busy ? null : (
+        {busy || searching ? null : (
           <Pressable style={styles.import} onPress={() => setAdding(true)} accessibilityRole="button">
             <Plus size={16} color={colors.onPrimary} />
             <Text style={[type.label, { color: colors.onPrimary }]}>Import</Text>
@@ -200,8 +307,35 @@ export default function LibraryScreen() {
           Books with DRM (from Kindle or Adobe stores) can’t be opened.
         </Text>
       </Sheet>
+      <Sheet visible={sorting} title="Sort by" onClose={() => setSorting(false)}>
+        <View style={styles.options}>
+          {SORTS.map(({ key, label, icon }) => (
+            <OptionRow key={key} icon={icon} label={label} selected={key === sort} onPress={() => {
+              setSort(key);
+              setSorting(false);
+            }} />
+          ))}
+        </View>
+      </Sheet>
+      {collection ? (
+        <Sheet visible={editing} title={collection.name} subtitle={countOf(collection.bookIds.length)}
+          onClose={() => setEditing(false)}>
+          <View style={styles.options}>
+            <OptionRow icon={Pencil} label="Rename" onPress={() => {
+              setEditing(false);
+              afterSheet(() => setNaming({ collection }));
+            }} />
+            <OptionRow icon={Trash2} label="Delete collection" detail="Its books stay in your library" destructive
+              onPress={() => {
+                setEditing(false);
+                afterSheet(() => confirmDeleteCollection(collection));
+              }} />
+          </View>
+        </Sheet>
+      ) : null}
       <BookSheet
         book={held}
+        collections={collections}
         visible={holding}
         onClose={() => setHolding(false)}
         onRead={(book) => {
@@ -211,9 +345,37 @@ export default function LibraryScreen() {
         onFinished={markFinished}
         onRemove={(book) => {
           setHolding(false);
-          afterSheet(() => confirmDelete(book));
+          afterSheet(() => confirmRemoval(book, setDialog));
+        }}
+        onCollections={() => {
+          setHolding(false);
+          afterSheet(() => setShelving(true));
         }}
       />
+      <CollectionsSheet
+        book={held}
+        collections={collections}
+        visible={shelving}
+        onClose={() => setShelving(false)}
+        onChange={(to, book, included) => change((repository) => repository.setInCollection(to.id, book.id, included))}
+        onNew={() => {
+          setShelving(false);
+          afterSheet(() => setNaming({ book: held ?? undefined }));
+        }}
+      />
+      {naming ? (
+        <TextDialog
+          title={naming.collection ? 'Rename collection' : 'New collection'}
+          quote={naming.book && `For “${naming.book.title}”`}
+          label="Collection name"
+          placeholder="Such as School or Favorites"
+          value={naming.collection?.name ?? ''}
+          maxLength={40}
+          check={checkName}
+          onSave={(name) => saveName(naming, name)}
+          onClose={() => setNaming(null)}
+        />
+      ) : null}
       <AlertDialog content={dialog} onClose={() => setDialog(null)} />
     </View>
   );
@@ -270,8 +432,19 @@ const styles = StyleSheet.create({
   currentCover: { width: 60 },
   currentText: { flex: 1, gap: 2 },
   currentProgress: { flex: 1, justifyContent: 'flex-end', gap: 6 },
-  filters: { marginTop: 20 },
-  listHeading: { marginTop: 20, marginBottom: 20 },
+  icon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  results: { paddingVertical: 12 },
+  // Runs to the edges of the screen, so names that don't fit slide out of view.
+  filters: { marginTop: 20, marginHorizontal: -PADDING },
+  filterRow: { gap: 8, paddingHorizontal: PADDING },
+  newCollection: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, borderRadius: 6,
+    borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border,
+  },
+  newLabel: { fontSize: 13, lineHeight: 18, color: colors.textMuted },
+  listHeading: { height: 40, marginTop: 12, marginBottom: 12 },
+  sort: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6 },
+  options: { gap: 10 },
   nothing: { color: colors.textMuted },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 40 },
   bookTitle: { marginTop: 8, marginBottom: 2, fontSize: 13, lineHeight: 17 },
