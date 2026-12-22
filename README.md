@@ -72,7 +72,7 @@ cd "$HOME\bh"
 npx expo prebuild --platform android --no-install
 cd android
 $env:ANDROID_HOME = "$HOME\Android"; $env:NODE_ENV = "production"
-.\gradlew.bat app:assembleRelease -I ..\tools\windows-short-paths.init.gradle "-PreactNativeArchitectures=x86_64,arm64-v8a"
+.\gradlew.bat app:assembleRelease -I ..\tools\windows-short-paths.init.gradle "-PreactNativeArchitectures=armeabi-v7a,arm64-v8a,x86_64"
 ```
 
 The app is `android\app\build\outputs\apk\release\app-release.apk`. It is signed with a test key, so it can be installed directly but not sent to the Play Store.
