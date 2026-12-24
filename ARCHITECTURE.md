@@ -146,6 +146,8 @@ Each engine is a React component plus a ref handle that implements this interfac
 - App → page: `open`, `inspect`, `chunk`, `left`, `right`, `goTo`, `goToFraction`, `setStyle`, `setMarks`, `deselect`, `search`, `showHit`.
 - Page → app: `ready`, `read`, `resource`, `details`, `opened`, `relocated`, `tap`, `externalLink`, `bookmarksHere`, `selected`, `highlightTapped`, `searched`, `error`.
 
+**Swipes:** foliate-js lets a swipe start before the last one has finished, which made books jump between chapters. `reader-web/foliate-swipes.mjs` changes its page turner while the page is built, so swipes take turns. The build stops if a new foliate-js no longer matches.
+
 **Safety:** foliate-js's frames allow scripts, because of a WebKit bug, so its sandbox alone doesn't stop a book's own code. The page therefore has a content security policy that allows only its own script (by hash) and no network. Books' pages inherit it. All other navigation is blocked, and outside links ask before opening the browser.
 
 ### 4.3 PDFs and comics

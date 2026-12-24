@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
+import { fixSwipes } from './foliate-swipes.mjs'
+
 const root = new URL('../', import.meta.url)
 const pdfjs = new URL('node_modules/pdfjs-dist/', root)
 const out = new URL('src/engines/generated/', root)
@@ -35,6 +37,14 @@ const shippedFonts = {
             if (code.split(check).length !== 2) throw new Error('PDF.js changed how it picks fonts')
             return { contents: code.replace(check, 'if (false)') }
         })
+    },
+}
+
+const steadySwipes = {
+    name: 'steady-swipes',
+    setup(build) {
+        build.onLoad({ filter: /paginator\.js$/ }, async ({ path }) =>
+            ({ contents: fixSwipes(await readFile(path, 'utf8')), loader: 'js' }))
     },
 }
 
@@ -85,7 +95,7 @@ ${css}
 }
 
 const [reader, pages] = await Promise.all([
-    bundle(new URL('reader-web/main.js', root)),
+    bundle(new URL('reader-web/main.js', root), [steadySwipes]),
     bundle(new URL('reader-web/pages.js', root), [pdfWorker]),
 ])
 const readerHtml = page(reader, {
