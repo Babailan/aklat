@@ -301,7 +301,7 @@ Migrations are a hand-written, append-only list in `src/data/schema.ts`, run at 
 ```
 aklat/
   src/
-    app/                     Screens: _layout, index (Library), settings, storage, reader/[id]; +native-intent (files from other apps)
+    app/                     Screens: _layout, index (Library), settings, storage, licenses, reader/[id]; +native-intent (files from other apps)
     ui/                      Theme, sheets, slider, book cover
     services/                importer, ImportProvider, incoming, useLibrary, shelf (sorting and searching the library), removeBook, dictionary, wordForms, useAnnotations, usePositionSaver, useReaderSettings
     formats/                 detect.ts, epub.ts, source.ts
@@ -335,7 +335,7 @@ Files ending in `.web.ts(x)` only serve the browser preview used in development.
 4. **M4 — Annotations — built:** bookmarks in every format, highlights and notes in text books, search in text books and PDFs. Tested on the Android emulator; iOS is untested. PDFs with real text got selection, highlights and notes after it: `reader-web/pdf-text.js` lays invisible text from PDF.js over each page. Scans have no text to select. An offline English dictionary was added after it.
 5. **M5 — Library polish — built:** sorting, search by title or author, collections (a book can be in several), and a storage page with each book's size. iOS is untested.
 6. **M6 — Google sign-in + Drive sync — built:** sign-in, book backup to Drive, progress/annotation sync, cloud-only books, Settings sync section. Tested against a pretend Drive (`tests/sync.test.ts`) and with a real account on the Android emulator, including restoring on an emptied phone. iOS has no client ID yet.
-7. **M7 — Release:** Google OAuth consent screen + verification, EAS Build for Play Store and App Store, icons, splash screen.
+7. **M7 — Release — in progress:** the Google consent screen is in production, the home page, privacy policy and terms are in `docs/`, and the APK is signed with a release key and shared through GitHub releases. Still to do: Google's branding check, Play Store and App Store.
 8. **Later:** text-to-speech, dictionaries in other languages, OPDS catalogs.
 
 Design: Figma prototype "Ebook Reader — Mobile Prototype" (dark, shadcn style) covers all screens above, including onboarding with Google sign-in and the Settings sync section.

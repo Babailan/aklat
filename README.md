@@ -2,7 +2,12 @@
 
 A mobile app for reading your own ebooks, built with React Native and Expo. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-**Works today (milestones 1 to 6):**
+## Install it (Android)
+
+Download the `.apk` from the [latest release](https://github.com/Babailan/aklat/releases/latest) and open it on your phone. Android asks you to allow installs from your browser or file manager the first time. Needs Android 7 or newer. There is no iPhone version yet.
+
+## What it does
+
 - **Formats:** EPUB, PDF, MOBI, AZW3, FB2 and CBZ comics. Books with DRM or a password can't be opened.
 - **Library:** covers, progress, filters, sorting, search, your own collections, and a storage page. A new library starts with a short sample book.
 - **Reader:** page or scroll layout, contents, themes, fonts, text size, and zoom for PDFs and comics. Your place is saved in every book.
@@ -79,8 +84,18 @@ $env:ANDROID_HOME = "$HOME\Android"; $env:NODE_ENV = "production"
 .\gradlew.bat app:assembleRelease -I ..\tools\windows-short-paths.init.gradle "-PreactNativeArchitectures=armeabi-v7a,arm64-v8a,x86_64"
 ```
 
-The app is `android\app\build\outputs\apk\release\app-release.apk`. It is signed with a test key, so it can be installed directly but not sent to the Play Store.
+The app is `android\app\build\outputs\apk\release\app-release.apk`. It is signed with a test key, which is fine for trying it out.
+
+For a release, raise `version` and `android.versionCode` in `app.json` before building, then sign the result with the release key. The key is kept outside this repository. `apksigner` is in the SDK's `build-tools` folder and asks for the password:
+
+```powershell
+apksigner sign --ks <path to the key> --ks-key-alias aklat --out Aklat-<version>.apk app-release.apk
+```
+
+Every release must use the same key, or phones refuse the update. Google sign-in works only for keys whose SHA-1 has an Android OAuth client in the Google project.
 
 ## Credits
+
+The licenses of everything inside the app are in Settings → Licenses. `tools/make-licenses.mjs` collects them on `npm install`.
 
 - The dictionary is made from **WordNet 3.1**, Copyright 2011 by Princeton University. [License](https://wordnet.princeton.edu/license-and-commercial-use). The license text is also inside the dictionary file.

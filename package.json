@@ -65,7 +65,8 @@
     "web": "expo start --web",
     "build:reader": "node reader-web/build.mjs",
     "build:dictionary": "node tools/make-dictionary.mjs",
-    "postinstall": "node reader-web/build.mjs && node tools/make-dictionary.mjs",
+    "build:licenses": "node tools/make-licenses.mjs",
+    "postinstall": "node reader-web/build.mjs && node tools/make-dictionary.mjs && node tools/make-licenses.mjs",
     "test": "tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."

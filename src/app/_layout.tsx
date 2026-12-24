@@ -39,6 +39,8 @@ export default function RootLayout() {
             <Stack.Screen name="index" />
             <Stack.Screen name="settings" />
             <Stack.Screen name="storage" />
+            <Stack.Screen name="licenses/index" />
+            <Stack.Screen name="licenses/[id]" />
             {/* Swiping back would fight with swiping pages. */}
             <Stack.Screen name="reader/[id]" options={{ gestureEnabled: false, animation: 'fade' }} />
           </Stack>

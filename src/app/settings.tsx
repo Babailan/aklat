@@ -1,5 +1,7 @@
+import Constants from 'expo-constants';
+import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
-import { Cloud, HardDrive, LogOut, RefreshCw } from 'lucide-react-native';
+import { Cloud, HardDrive, LogOut, RefreshCw, Scale, ShieldCheck } from 'lucide-react-native';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,6 +15,8 @@ import { OptionRow } from '../ui/OptionRow';
 import { PageHeader } from '../ui/PageHeader';
 import { SwitchRow } from '../ui/Switch';
 import { colors, type } from '../ui/theme';
+
+const PRIVACY_POLICY = 'https://babailan.github.io/aklat/privacy.html';
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -59,6 +63,15 @@ export default function SettingsScreen() {
         <Text style={[type.caption, styles.section]}>This device</Text>
         <OptionRow icon={HardDrive} label="Storage" detail="See and remove the books on this device"
           onPress={() => router.push('/storage')} />
+        <Text style={[type.caption, styles.section]}>About</Text>
+        <OptionRow icon={ShieldCheck} label="Privacy policy" detail="Opens in your browser"
+          onPress={() => Linking.openURL(PRIVACY_POLICY).catch((error) => {
+            console.warn(error);
+            setDialog({ title: 'Couldn’t open your browser', message: `The privacy policy is at ${PRIVACY_POLICY}` });
+          })} />
+        <OptionRow icon={Scale} label="Licenses" detail="The projects Aklat is made with"
+          onPress={() => router.push('/licenses')} />
+        <Text style={type.caption}>Aklat {Constants.expoConfig?.version}</Text>
       </ScrollView>
       <AlertDialog content={dialog} onClose={() => setDialog(null)} />
     </View>

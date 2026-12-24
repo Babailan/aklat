@@ -46,3 +46,6 @@ tests/out/
 
 # built by tools/make-dictionary.mjs
 /assets/dictionary/
+
+# built by tools/make-licenses.mjs
+/assets/licenses.json
