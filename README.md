@@ -2,6 +2,10 @@
 
 A mobile app for reading your own ebooks, built with React Native and Expo. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
+| Library | Highlights and notes | Dictionary | Display |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/library.png" width="200" alt="The library, with book covers and reading progress"> | <img src="docs/screenshots/reader.png" width="200" alt="A page of a book with highlighted text"> | <img src="docs/screenshots/dictionary.png" width="200" alt="The dictionary entry for a word in the book"> | <img src="docs/screenshots/display.png" width="200" alt="Options for text size, theme, font and layout"> |
+
 ## Install it (Android)
 
 Download the `.apk` from the [latest release](https://github.com/Babailan/aklat/releases/latest) and open it on your phone. Android asks you to allow installs from your browser or file manager the first time. Needs Android 7 or newer. There is no iPhone version yet.
