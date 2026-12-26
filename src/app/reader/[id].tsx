@@ -75,7 +75,7 @@ type ReaderProps = {
 };
 
 /** Selected text, or a highlight that was tapped. */
-type Marked = Pick<Selection, 'position' | 'text' | 'y'> & { chapter: string | null; highlight: Annotation | null };
+type Marked = Pick<Selection, 'position' | 'text' | 'top' | 'bottom'> & { chapter: string | null; highlight: Annotation | null };
 
 function Reader({ book, file, settings, onSettings }: ReaderProps) {
   useKeepAwake(undefined, { suppressDeactivateWarnings: true });
@@ -104,6 +104,7 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
   const { annotations, change } = useAnnotations(book.id, () =>
     setDialog({ title: 'Couldn’t save the change', message: 'Try again in a moment.' }));
   const [here, setHere] = useState<string[]>([]);
+  const [pageHeight, setPageHeight] = useState(0);
   const [marked, setMarked] = useState<Marked | null>(null);
   const [noteFor, setNoteFor] = useState<Marked | null>(null);
   const [defining, setDefining] = useState<string | null>(null);
@@ -256,7 +257,7 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
         const highlight = annotations.find(({ type, position }) => type === 'highlight' && position === event.position);
         if (!highlight) break;
         setControls(false);
-        setMarked({ position: event.position, y: event.y, text: highlight.text ?? '', chapter: highlight.chapter, highlight });
+        setMarked({ position: event.position, top: event.top, bottom: event.bottom, text: highlight.text ?? '', chapter: highlight.chapter, highlight });
         break;
       }
       case 'searched':
@@ -281,6 +282,8 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
 
   if (error) return <ReaderError message={error} />;
 
+  const pageArea = { top: pageInsets.top, bottom: pageHeight - pageInsets.bottom };
+  const onPage = (part: number) => pageArea.top + part * (pageArea.bottom - pageArea.top);
   const percent = Math.round((place?.fraction ?? 0) * 100);
   // iOS shows a dialog over a page only from inside that page.
   const alert = <AlertDialog content={dialog} onClose={() => setDialog(null)} />;
@@ -290,7 +293,10 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
       <StatusBar hidden={!controls} style="light" animated />
       <NavigationBar hidden={!controls} />
 
-      <View style={[styles.page, { paddingTop: pageInsets.top, paddingBottom: pageInsets.bottom }]}>
+      <View
+        style={[styles.page, { paddingTop: pageInsets.top, paddingBottom: pageInsets.bottom }]}
+        onLayout={({ nativeEvent }) => setPageHeight(nativeEvent.layout.height)}
+      >
         <ReaderFrame ref={frame} format={book.format} background={theme.background} onEvent={onEvent} />
         {place && !controls && settings.flow === 'paginated' ? (
           <View style={[styles.footer, { bottom: pageInsets.bottom + 12 }]} pointerEvents="none">
@@ -396,7 +402,8 @@ function Reader({ book, file, settings, onSettings }: ReaderProps) {
         <HighlightBar
           color={marked.highlight?.color ?? null}
           note={marked.highlight?.note ?? null}
-          edge={marked.y > 0.6 ? { top: pageInsets.top + 12 } : { bottom: pageInsets.bottom + 16 }}
+          textSpan={{ top: onPage(marked.top), bottom: onPage(marked.bottom) }}
+          area={{ top: pageArea.top + 8, bottom: pageArea.bottom - 8 }}
           onDefine={canDefine(marked.text) ? () => setDefining(marked.text) : undefined}
           onSearchWeb={() => searchWeb(marked.text)}
           onColor={(color) => saveHighlight(marked, { color })}

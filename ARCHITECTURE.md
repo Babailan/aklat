@@ -213,7 +213,7 @@ sequenceDiagram
 - **Lifecycle:** save position on each page turn (debounced ~1 s) and immediately on `AppState` → `background`.
 - **Bottom sheets** (`@gorhom/bottom-sheet`) for TOC, font/theme, bookmarks and highlights.
 
-- **Selected text:** Android's own menu is turned off (`menuItems={[]}`) and Aklat shows its bar: define, note, copy, remove and the highlight colors.
+- **Selected text:** Android's own menu is turned off (`menuItems={[]}`) and Aklat shows its bar: define, note, copy, remove and the highlight colors. The bar sits right above the text, or below it if there's no room (`src/ui/placeBar.ts`), and is away while the text is being scrolled.
 
 ### 4.7 Location model
 

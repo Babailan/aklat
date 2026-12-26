@@ -40,14 +40,15 @@ export type ReaderCommand =
 /** `color` is a CSS colour; `note` tells whether there is one. */
 export type PageHighlight = { position: string; color: string; note: boolean };
 
+/** Where text is on the screen, from 0 at the top to 1. */
+export type OnScreen = { top: number; bottom: number };
+
 export type Selection = {
   /** An EPUB CFI, or `page:12:0.5:340-352` in PDFs: page, height, and the part of the page's text. */
   position: string;
   text: string;
   chapter: number | null;
-  /** Where the selection ends on the screen, from 0 at the top to 1. */
-  y: number;
-};
+} & OnScreen;
 
 export type SearchHit = {
   before: string;
@@ -101,8 +102,9 @@ export type ReaderEvent =
   | { type: 'tap'; x: number; y: number }
   /** The bookmarks on the page being shown. */
   | { type: 'bookmarksHere'; positions: string[] }
+  /** Null when nothing is selected, and while the selected text is moving. */
   | { type: 'selected'; selection: Selection | null }
-  | { type: 'highlightTapped'; position: string; y: number }
+  | ({ type: 'highlightTapped'; position: string } & OnScreen)
   | SearchedEvent
   | { type: 'externalLink'; href: string }
   | { type: 'error'; message: string; reason: 'password' | 'damaged' };

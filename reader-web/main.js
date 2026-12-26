@@ -17,6 +17,7 @@ import geistX from '@fontsource-variable/geist/files/geist-latin-ext-wght-normal
 
 import { BookFile, listen, makeCover, send } from './bridge.js'
 import { createSearch, findInDocument, readText } from './search.js'
+import { spanOf } from './span.js'
 
 const LATIN_EXT = 'U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF'
 const FONTS = {
@@ -149,6 +150,22 @@ const isSelecting = doc => !!doc && !(doc.getSelection()?.isCollapsed ?? true)
 let endsSelection = false // the current touch started while text was selected
 let touchedHighlight = false
 
+const spanOfRange = range => spanOf(range.getClientRects(),
+    range.startContainer.ownerDocument.defaultView?.frameElement?.getBoundingClientRect())
+
+let reportSelected = null // reports the text that is selected now
+let settleTimer
+// The app's bar sits beside the text, so it's away while the text moves.
+const onScroll = () => {
+    if (!reportSelected) return
+    if (!settleTimer) send({ type: 'selected', selection: null })
+    clearTimeout(settleTimer)
+    settleTimer = setTimeout(() => {
+        settleTimer = null
+        reportSelected?.()
+    }, 200)
+}
+
 const reportTap = (e, doc) => {
     if (e.defaultPrevented || e.target.closest?.('a[href]')) return
     if (touchedHighlight || endsSelection || isSelecting(doc)) return
@@ -164,23 +181,26 @@ const watchPage = (doc, index) => {
     })
     if (view.isFixedLayout) return // foliate can't draw highlights there
     let timer
-    let selected = false
+    const report = () => {
+        const text = isSelecting(doc) ? doc.getSelection().toString().trim() : ''
+        if (!text) {
+            if (reportSelected !== report) return
+            reportSelected = null
+            return send({ type: 'selected', selection: null })
+        }
+        reportSelected = report
+        if (settleTimer) return // It's sent once the page stands still.
+        const range = doc.getSelection().getRangeAt(0)
+        send({ type: 'selected', selection: {
+            position: view.getCFI(index, range),
+            text,
+            chapter: view.getProgressOf(index, range).tocItem?.id ?? null,
+            ...spanOfRange(range),
+        } })
+    }
     doc.addEventListener('selectionchange', () => {
         clearTimeout(timer)
-        timer = setTimeout(() => {
-            const text = isSelecting(doc) ? doc.getSelection().toString().trim() : ''
-            if (!text && !selected) return
-            selected = !!text
-            if (!text) return send({ type: 'selected', selection: null })
-            const range = doc.getSelection().getRangeAt(0)
-            const { left, bottom } = range.getBoundingClientRect()
-            send({ type: 'selected', selection: {
-                position: view.getCFI(index, range),
-                text,
-                chapter: view.getProgressOf(index, range).tocItem?.id ?? null,
-                y: onScreen(doc, left, bottom).y,
-            } })
-        }, 200)
+        timer = setTimeout(report, 200)
     })
 }
 
@@ -304,8 +324,7 @@ const open = async command => {
     view.addEventListener('show-annotation', ({ detail: { value, range } }) => {
         if (!highlights.has(value) || endsSelection) return
         touchedHighlight = true
-        const { left, bottom } = range.getBoundingClientRect()
-        send({ type: 'highlightTapped', position: value, y: onScreen(range.startContainer.ownerDocument, left, bottom).y })
+        send({ type: 'highlightTapped', position: value, ...spanOfRange(range) })
     })
     view.addEventListener('external-link', e => {
         e.preventDefault()
@@ -316,6 +335,7 @@ const open = async command => {
     const { renderer } = view
     // Sent once a chapter is laid out, before the reader moves to the right page in it.
     renderer.addEventListener('create-overlayer', ({ detail: { doc } }) => fitMedia(doc))
+    renderer.addEventListener('scroll', onScroll)
     renderer.setAttribute('margin', '44px')
     renderer.setAttribute('gap', '8%')
     renderer.setAttribute('max-inline-size', '680px')

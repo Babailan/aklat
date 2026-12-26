@@ -1,15 +1,19 @@
 import { BookA, Copy, Globe, type LucideIcon, SquarePen, Trash2 } from 'lucide-react-native';
+import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { HighlightColor } from '../data/schema';
+import { placeBar, type Span } from './placeBar';
 import { colors, highlightColors, type } from './theme';
 
 type Props = {
   /** The current color of a highlight, or null for text that was only selected. */
   color: HighlightColor | null;
   note: string | null;
-  /** Keeps the bar away from the text it's about. */
-  edge: { top: number } | { bottom: number };
+  /** Where the text it's about is. */
+  textSpan: Span;
+  /** The part of the screen that the bar can use. */
+  area: Span;
   /** Left out for text that can't be in the dictionary; the web is offered instead. */
   onDefine?: () => void;
   onSearchWeb: () => void;
@@ -20,9 +24,15 @@ type Props = {
 };
 
 /** What can be done with selected text or a highlight. */
-export function HighlightBar({ color, note, edge, onDefine, onSearchWeb, onColor, onNote, onCopy, onRemove }: Props) {
+export function HighlightBar({ color, note, textSpan, area, onDefine, onSearchWeb, onColor, onNote, onCopy, onRemove }: Props) {
+  const [height, setHeight] = useState(0);
+  // Text that was only selected still has its handles.
+  const top = placeBar(textSpan, height, area, !color);
   return (
-    <View style={[styles.bar, edge]}>
+    <View
+      style={[styles.bar, { top, opacity: height ? 1 : 0 }]}
+      onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)}
+    >
       {note ? <Text style={[type.body, styles.note]} numberOfLines={5}>{note}</Text> : null}
       <View style={styles.row}>
         {onDefine

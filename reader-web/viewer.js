@@ -6,6 +6,7 @@
 // is one, gives the selectable text to lay over a page; see pdf-text.js.
 import { fail, send } from './bridge.js'
 import { steadySelection } from './pdf-text.js'
+import { spanOf } from './span.js'
 
 const MAX_ZOOM = 6
 const MAX_PIXELS = 12e6
@@ -42,6 +43,8 @@ export class Viewer {
     #gesture = null
     #highlights = [] // { position, color, note, index, part }
     #selected = false
+    #selectTimer
+    #moving = false // the selected text is being scrolled or zoomed
     #endsSelection = false // the current touch started while text was selected
     #marks = null // boxes around a search result: { index, boxes }
 
@@ -191,8 +194,24 @@ export class Viewer {
             index: page.index,
             text: part.text,
             position: `page:${page.index}:${part.top.toFixed(3)}:${part.start}-${part.end}`,
-            y: clamp(range.getBoundingClientRect().bottom / innerHeight, 0, 1),
+            ...spanOf(page.text.boxesOf(part.start, part.end)),
         } : null)
+    }
+
+    #reportSelectionSoon() {
+        clearTimeout(this.#selectTimer)
+        this.#selectTimer = setTimeout(() => {
+            this.#moving = false
+            this.#reportSelection()
+        }, 200)
+    }
+
+    /** The app's bar sits beside the text, so it's away while the text moves. */
+    #moveSelection() {
+        if (!this.#selected) return
+        if (!this.#moving) this.#onSelect(null)
+        this.#moving = true
+        this.#reportSelectionSoon()
     }
 
     goTo(index, animate = false) {
@@ -406,6 +425,7 @@ export class Viewer {
 
     #onScroll() {
         if (this.#flow !== 'scrolled') return
+        this.#moveSelection()
         const { scrollTop } = this.#root
         // The page number shown is that of the page in the middle of the screen.
         this.#current = this.#pageAt(scrollTop + innerHeight / 2)
@@ -434,13 +454,11 @@ export class Viewer {
         root.addEventListener('scroll', () => this.#onScroll(), { passive: true })
         root.addEventListener('click', e => this.#onTap(e))
         root.addEventListener('pointerdown', () => { this.#endsSelection = this.#isSelecting() }, true)
-        let timer
         document.addEventListener('selectionchange', () => {
             const selecting = this.#isSelecting()
             steadySelection(selecting ? getSelection().getRangeAt(0) : null)
             if (selecting) this.#dropGesture() // The finger is choosing words now, not turning pages.
-            clearTimeout(timer)
-            timer = setTimeout(() => this.#reportSelection(), 200)
+            this.#reportSelectionSoon()
         })
         root.addEventListener('pointerdown', e => this.#onDown(e))
         root.addEventListener('pointermove', e => this.#onMove(e))
@@ -503,6 +521,7 @@ export class Viewer {
         if (!gesture.moved) this.#root.setPointerCapture?.(e.pointerId)
         gesture.moved = true
         this.#touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+        this.#moveSelection()
 
         if (this.#touches.size === 2 && gesture.pinch) {
             const [a, b] = this.#touches.values()
@@ -570,9 +589,11 @@ export class Viewer {
             const touched = page.highlighted.findLast(({ boxes }) => boxes.some(({ left, top, width, height }) =>
                 x >= left && x <= left + width && y >= top && y <= top + height))
             if (touched) {
-                const { top, height } = touched.boxes.at(-1)
-                const bottom = (box.top + (top + height) * box.height) / innerHeight
-                return send({ type: 'highlightTapped', position: touched.position, y: clamp(bottom, 0, 1) })
+                const boxes = touched.boxes.map(({ left, top, width, height }) => ({
+                    left: left * box.width, top: top * box.height,
+                    width: width * box.width, height: height * box.height,
+                }))
+                return send({ type: 'highlightTapped', position: touched.position, ...spanOf(boxes, box) })
             }
         }
         // The edges turn pages, which shouldn't wait to see whether a second tap follows.
